@@ -173,13 +173,17 @@ namespace BoardTools.Commands
 
             int cutLayerIdx = DocHelper.EnsureLayer(doc, DocHelper.LayerCut, System.Drawing.Color.Red);
             int textLayerIdx = DocHelper.EnsureLayer(doc, DocHelper.LayerText, System.Drawing.Color.FromArgb(0, 150, 0));
+            if (!doc.Layers[cutLayerIdx].IsVisible) doc.Layers[cutLayerIdx].IsVisible = true;
+            if (!doc.Layers[textLayerIdx].IsVisible) doc.Layers[textLayerIdx].IsVisible = true;
 
             ObjectAttributes cutAttr = new ObjectAttributes();
             cutAttr.LayerIndex = cutLayerIdx;
             ObjectAttributes textAttr = new ObjectAttributes();
             textAttr.LayerIndex = textLayerIdx;
 
-            DimensionStyle baseStyle = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle();
+            string fontName = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)
+                ? "PingFang SC"
+                : "Microsoft YaHei UI";
             List<Guid> outIds = new List<Guid>();
 
             doc.Views.RedrawEnabled = false;
@@ -204,11 +208,11 @@ namespace BoardTools.Commands
                     double cx = (bb.Min.X + bb.Max.X) * 0.5;
                     double textH = Math.Max(Math.Max(w, h) * textRatio, 0.5);
 
-                    Guid t1 = AddScaledCenteredText(doc, entries[i].Label, new Point3d(cx, bb.Min.Y - textH * 1.6, 0.0), textH * 1.3, baseStyle, textAttr);
+                    Guid t1 = AddScaledCenteredText(doc, entries[i].Label, new Point3d(cx, bb.Min.Y - textH * 1.6, 0.0), textH * 1.3, fontName, textAttr);
                     if (t1 != Guid.Empty) outIds.Add(t1);
 
                     string info = "宽 " + w.ToString("F1") + "  高 " + h.ToString("F1");
-                    Guid t2 = AddScaledCenteredText(doc, info, new Point3d(cx, bb.Min.Y - textH * 3.4, 0.0), textH, baseStyle, textAttr);
+                    Guid t2 = AddScaledCenteredText(doc, info, new Point3d(cx, bb.Min.Y - textH * 3.4, 0.0), textH, fontName, textAttr);
                     if (t2 != Guid.Empty) outIds.Add(t2);
                 }
             }
@@ -230,30 +234,30 @@ namespace BoardTools.Commands
             return Result.Success;
         }
 
-        private static Guid AddScaledCenteredText(RhinoDoc doc, string text, Point3d pt, double height, DimensionStyle baseStyle, ObjectAttributes attr)
+        private static Guid AddScaledCenteredText(RhinoDoc doc, string text, Point3d pt, double height, string fontName, ObjectAttributes attr)
         {
             Plane pl = new Plane(pt, Vector3d.XAxis, Vector3d.YAxis);
-            DimensionStyle st = baseStyle.Duplicate();
-            st.TextHeight = height;
-            TextEntity te = TextEntity.Create(text, pl, st, false, 0.0, 0.0);
-            if (te == null) return Guid.Empty;
-            te.TextHeight = height;
-            te.Justification = TextJustification.MiddleCenter;
+            Guid tid = doc.Objects.AddText(text, pl, height, fontName, false, false, TextJustification.MiddleCenter, attr);
+            if (tid == Guid.Empty) return Guid.Empty;
 
-            BoundingBox bb = te.GetBoundingBox(true);
-            if (bb.IsValid)
+            RhinoObject textObj = doc.Objects.FindId(tid);
+            if (textObj != null && textObj.Geometry != null)
             {
-                double actualH = bb.Max.Y - bb.Min.Y;
-                if (actualH > 1e-6)
+                BoundingBox bb = textObj.Geometry.GetBoundingBox(true);
+                if (bb.IsValid)
                 {
-                    double s = 0.8 * height / actualH;
-                    if (Math.Abs(s - 1.0) > 0.05)
+                    double actualH = bb.Max.Y - bb.Min.Y;
+                    if (actualH > 1e-6)
                     {
-                        te.Transform(Transform.Scale(pt, s));
+                        double s = 0.8 * height / actualH;
+                        if (s > 1e-4 && s < 1e4 && Math.Abs(s - 1.0) > 0.05)
+                        {
+                            doc.Objects.Transform(tid, Transform.Scale(pt, s), true);
+                        }
                     }
                 }
             }
-            return doc.Objects.AddText(te, attr);
+            return tid;
         }
 
         private static Dictionary<Guid, string> BuildBlockNames(RhinoDoc doc, List<RhinoObject> objs)

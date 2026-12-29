@@ -48,8 +48,15 @@ namespace BoardTools.Commands
             bool clearOld = BoardSettings.Load().ClearOldDimSize;
 
             int layerIdx = DocHelper.EnsureLayer(doc, DocHelper.LayerDimSize, System.Drawing.Color.Red);
-            DimensionStyle style = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle();
-            style.TextHeight = 10.0;
+            Layer dimLayer = doc.Layers[layerIdx];
+            if (!dimLayer.IsVisible)
+            {
+                dimLayer.IsVisible = true;
+            }
+
+            string fontName = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)
+                ? "PingFang SC"
+                : "Microsoft YaHei UI";
 
             int created = 0;
             doc.Views.RedrawEnabled = false;
@@ -86,25 +93,31 @@ namespace BoardTools.Commands
                     Plane pl = new Plane(anchor, Vector3d.XAxis, Vector3d.YAxis);
 
                     string text = "X: " + dx.ToString("F1") + "\nY: " + dy.ToString("F1") + "\nZ: " + dz.ToString("F1");
-                    TextEntity te = TextEntity.Create(text, pl, style, false, 0.0, 0.0);
-                    if (te == null) continue;
-                    te.TextHeight = 10.0;
-                    te.Justification = TextJustification.TopCenter;
+                    double initH = Math.Max(Math.Min(dx, dy) * 0.12, 1.0);
+                    Guid tid = doc.Objects.AddText(text, pl, initH, fontName, false, false, TextJustification.TopCenter, attr);
+                    if (tid == Guid.Empty) continue;
 
-                    BoundingBox tb = te.GetBoundingBox(true);
-                    if (tb.IsValid)
+                    // 加入文档后再实测文字包围盒，按目标比例精准缩放，避免游离 DimensionStyle 导致文字极小或不可见
+                    RhinoObject textObj = doc.Objects.FindId(tid);
+                    if (textObj != null && textObj.Geometry != null)
                     {
-                        double tw = tb.Max.X - tb.Min.X;
-                        double th = tb.Max.Y - tb.Min.Y;
-                        if (tw > 1e-6 && th > 1e-6)
+                        BoundingBox tb = textObj.Geometry.GetBoundingBox(true);
+                        if (tb.IsValid)
                         {
-                            double scale = Math.Min(dx * WidthRatio / tw, dy * HeightRatio / th);
-                            te.Transform(Transform.Scale(anchor, scale));
+                            double tw = tb.Max.X - tb.Min.X;
+                            double th = tb.Max.Y - tb.Min.Y;
+                            if (tw > 1e-6 && th > 1e-6)
+                            {
+                                double scale = Math.Min(dx * WidthRatio / tw, dy * HeightRatio / th);
+                                if (scale > 1e-4 && scale < 1e4 && Math.Abs(scale - 1.0) > 0.02)
+                                {
+                                    doc.Objects.Transform(tid, Transform.Scale(anchor, scale), true);
+                                }
+                            }
                         }
                     }
 
-                    Guid tid = doc.Objects.AddText(te, attr);
-                    if (tid != Guid.Empty) created++;
+                    created++;
                 }
             }
             finally
