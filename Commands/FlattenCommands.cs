@@ -40,6 +40,7 @@ namespace BoardTools.Commands
         public int PerRow;
         public bool AutoTopMark;
         public bool AutoModeDirect;
+        public int RowAlignMode;
         public Point3d StartOrigin;
     }
 
@@ -61,6 +62,7 @@ namespace BoardTools.Commands
             opts.PerRow = Math.Max(0, s.PerRow);
             opts.AutoTopMark = s.AutoTopMark;
             opts.AutoModeDirect = s.AutoDirectMode;
+            opts.RowAlignMode = s.FlattenRowAlignMode;
 
             BoundingBox allBb = BoundingBox.Empty;
             if (selectedObjs != null)
@@ -77,7 +79,8 @@ namespace BoardTools.Commands
             if (allBb.IsValid)
             {
                 double sideGap = Math.Max(opts.Gap * 2.0, 300.0);
-                opts.StartOrigin = new Point3d(allBb.Max.X + sideGap, allBb.Center.Y, 0.0);
+                double targetZ = s.FlattenAlignToSourceZ ? allBb.Min.Z : 0.0;
+                opts.StartOrigin = new Point3d(allBb.Max.X + sideGap, allBb.Center.Y, targetZ);
             }
             else
             {
@@ -201,48 +204,112 @@ namespace BoardTools.Commands
 
             int perRow = opts.PerRow;
             double gap = Math.Max(0.0, opts.Gap);
-            double cursorX = opts.StartOrigin.X;
-            double rowBaseY = opts.StartOrigin.Y;
-            double rowMaxDepth = 0.0;
-            int colCount = 0;
+            int alignMode = opts.RowAlignMode;
+            if (alignMode < 0 || alignMode > 2) alignMode = 0;
 
+            // 第一遍：收集有效板材包围盒并按每行数量分组，预计算每行最大深度
+            List<int> validIndices = new List<int>();
+            List<BoundingBox> validBoxes = new List<BoundingBox>();
+            for (int i = 0; i < records.Count; i++)
+            {
+                RhinoObject obj = doc.Objects.FindId(records[i].ObjectId);
+                if (obj == null) continue;
+                BoundingBox bb = obj.Geometry.GetBoundingBox(true);
+                if (!bb.IsValid) continue;
+                validIndices.Add(i);
+                validBoxes.Add(bb);
+            }
+            if (validIndices.Count == 0) return;
+
+            List<List<int>> rows = new List<List<int>>();
+            List<double> rowMaxDepths = new List<double>();
+            List<int> curRow = new List<int>();
+            double curMaxDepth = 0.0;
+
+            for (int k = 0; k < validIndices.Count; k++)
+            {
+                if (perRow > 0 && curRow.Count >= perRow)
+                {
+                    rows.Add(curRow);
+                    rowMaxDepths.Add(curMaxDepth);
+                    curRow = new List<int>();
+                    curMaxDepth = 0.0;
+                }
+                double depth = validBoxes[k].Max.Y - validBoxes[k].Min.Y;
+                curRow.Add(k);
+                if (depth > curMaxDepth) curMaxDepth = depth;
+            }
+            if (curRow.Count > 0)
+            {
+                rows.Add(curRow);
+                rowMaxDepths.Add(curMaxDepth);
+            }
+
+            // 第二遍：按行精确排布（支持底边齐平 / 居中对齐 / 顶边齐平）
             doc.Views.RedrawEnabled = false;
             try
             {
-                for (int i = 0; i < records.Count; i++)
+                double prevRowBottomY = 0.0;
+                for (int r = 0; r < rows.Count; r++)
                 {
-                    FlattenedRecord rec = records[i];
-                    RhinoObject obj = doc.Objects.FindId(rec.ObjectId);
-                    if (obj == null) continue;
-                    BoundingBox bb = obj.Geometry.GetBoundingBox(true);
-                    if (!bb.IsValid) continue;
+                    List<int> rowItems = rows[r];
+                    double rowMaxDepth = rowMaxDepths[r];
+                    double rowRefY = 0.0;
 
-                    double width = bb.Max.X - bb.Min.X;
-                    double depth = bb.Max.Y - bb.Min.Y;
-                    double yCenter = (bb.Min.Y + bb.Max.Y) * 0.5;
-
-                    if (perRow > 0 && colCount >= perRow)
+                    if (alignMode == 0)
                     {
-                        cursorX = opts.StartOrigin.X;
-                        rowBaseY -= (rowMaxDepth + gap);
-                        rowMaxDepth = 0.0;
-                        colCount = 0;
+                        // 底边齐平：第0行底边对齐 StartOrigin.Y
+                        rowRefY = (r == 0) ? opts.StartOrigin.Y : (prevRowBottomY - gap - rowMaxDepth);
+                        prevRowBottomY = rowRefY;
+                    }
+                    else if (alignMode == 1)
+                    {
+                        // 居中对齐
+                        rowRefY = (r == 0) ? opts.StartOrigin.Y : (prevRowBottomY - gap - rowMaxDepth * 0.5);
+                        prevRowBottomY = rowRefY - rowMaxDepth * 0.5;
+                    }
+                    else
+                    {
+                        // 顶边齐平
+                        rowRefY = (r == 0) ? opts.StartOrigin.Y : (prevRowBottomY - gap);
+                        prevRowBottomY = rowRefY - rowMaxDepth;
                     }
 
-                    double moveX = cursorX - bb.Min.X;
-                    double moveY = rowBaseY - yCenter;
-                    double moveZ = -bb.Min.Z;
-                    Transform mv = Transform.Translation(moveX, moveY, moveZ);
-
-                    doc.Objects.Transform(obj.Id, mv, true);
-                    for (int d = 0; d < rec.AttachedDotIds.Count; d++)
+                    double cursorX = opts.StartOrigin.X;
+                    for (int c = 0; c < rowItems.Count; c++)
                     {
-                        doc.Objects.Transform(rec.AttachedDotIds[d], mv, true);
-                    }
+                        int k = rowItems[c];
+                        FlattenedRecord rec = records[validIndices[k]];
+                        BoundingBox bb = validBoxes[k];
 
-                    cursorX += width + gap;
-                    if (depth > rowMaxDepth) rowMaxDepth = depth;
-                    colCount++;
+                        double width = bb.Max.X - bb.Min.X;
+                        double yCenter = (bb.Min.Y + bb.Max.Y) * 0.5;
+
+                        double moveX = cursorX - bb.Min.X;
+                        double moveY;
+                        if (alignMode == 0)
+                        {
+                            moveY = rowRefY - bb.Min.Y;
+                        }
+                        else if (alignMode == 1)
+                        {
+                            moveY = rowRefY - yCenter;
+                        }
+                        else
+                        {
+                            moveY = rowRefY - bb.Max.Y;
+                        }
+                        double moveZ = opts.StartOrigin.Z - bb.Min.Z;
+                        Transform mv = Transform.Translation(moveX, moveY, moveZ);
+
+                        doc.Objects.Transform(rec.ObjectId, mv, true);
+                        for (int d = 0; d < rec.AttachedDotIds.Count; d++)
+                        {
+                            doc.Objects.Transform(rec.AttachedDotIds[d], mv, true);
+                        }
+
+                        cursorX += width + gap;
+                    }
                 }
             }
             finally
@@ -380,7 +447,8 @@ namespace BoardTools.Commands
             doc.Objects.UnselectAll();
             doc.Objects.Select(finalIds);
             doc.Views.Redraw();
-            RhinoApp.WriteLine("放平排版完成：共处理 " + records.Count + " 块板材（底面已贴齐 Z=0）。");
+            string alignDesc = opts.RowAlignMode == 0 ? "底边齐平" : (opts.RowAlignMode == 1 ? "居中对齐" : "顶边齐平");
+            RhinoApp.WriteLine("放平排版完成：共处理 " + records.Count + " 块板材（" + alignDesc + "，底面已贴齐 Z=" + opts.StartOrigin.Z.ToString("0.#") + "）。");
         }
 
         private static void FlipSingle(RhinoDoc doc, FlattenedRecord rec, Vector3d axis, double angleRad)

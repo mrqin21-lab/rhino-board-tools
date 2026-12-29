@@ -18,8 +18,10 @@ namespace BoardTools.UI
         private CheckBox _copyCb;
         private CheckBox _isolateCb;
         private CheckBox _topMarkCb;
+        private CheckBox _alignSourceZCb;
         private CheckBox _clearDimCb;
         private DropDown _autoModeDrop;
+        private DropDown _rowAlignDrop;
         private TextBox _gapBox;
         private TextBox _perRowBox;
         private bool _resetOrderRequested = false;
@@ -31,8 +33,8 @@ namespace BoardTools.UI
             _sourceSettings = current == null ? new BoardSettings() : current;
 
             Title = "板材工具箱 · 设置";
-            ClientSize = new Size(410, 495);
-            MinimumSize = new Size(370, 420);
+            ClientSize = new Size(410, 565);
+            MinimumSize = new Size(370, 480);
             Padding = new Padding(14);
             Resizable = true;
 
@@ -53,6 +55,10 @@ namespace BoardTools.UI
             _topMarkCb.Text = "放平后自动标记「顶」字（放平标记图层）";
             _topMarkCb.Checked = current.AutoTopMark;
 
+            _alignSourceZCb = new CheckBox();
+            _alignSourceZCb.Text = "放平底面与原模型底面齐平（防止悬空；取消则贴世界 Z=0）";
+            _alignSourceZCb.Checked = current.FlattenAlignToSourceZ;
+
             _clearDimCb = new CheckBox();
             _clearDimCb.Text = "三围标注前自动清除旧标注";
             _clearDimCb.Checked = current.ClearOldDimSize;
@@ -61,6 +67,14 @@ namespace BoardTools.UI
             _autoModeDrop.Items.Add("一键全自动（按最大面拟合，推荐）");
             _autoModeDrop.Items.Add("逐块点面（手动挑贴地面）");
             _autoModeDrop.SelectedIndex = current.AutoDirectMode ? 0 : 1;
+
+            _rowAlignDrop = new DropDown();
+            _rowAlignDrop.Items.Add("底边齐平（推荐，对齐水平线）");
+            _rowAlignDrop.Items.Add("居中对齐");
+            _rowAlignDrop.Items.Add("顶边齐平");
+            int alignIdx = current.FlattenRowAlignMode;
+            if (alignIdx < 0 || alignIdx > 2) alignIdx = 0;
+            _rowAlignDrop.SelectedIndex = alignIdx;
 
             _gapBox = new TextBox();
             _gapBox.Text = current.Gap.ToString("0.###", CultureInfo.InvariantCulture);
@@ -128,10 +142,13 @@ namespace BoardTools.UI
             layout.AddRow(_copyCb);
             layout.AddRow(_isolateCb);
             layout.AddRow(_topMarkCb);
+            layout.AddRow(_alignSourceZCb);
             layout.AddRow(_clearDimCb);
 
             layout.AddRow(new Label { Text = "自动放平方式" });
             layout.AddRow(_autoModeDrop);
+            layout.AddRow(new Label { Text = "放平排版行内对齐" });
+            layout.AddRow(_rowAlignDrop);
 
             layout.AddRow(new TableLayout
             {
@@ -198,8 +215,12 @@ namespace BoardTools.UI
             _sourceSettings.CopyOriginal = (_copyCb.Checked == true);
             _sourceSettings.IsolateDuringPick = (_isolateCb.Checked == true);
             _sourceSettings.AutoTopMark = (_topMarkCb.Checked == true);
+            _sourceSettings.FlattenAlignToSourceZ = (_alignSourceZCb.Checked == true);
             _sourceSettings.ClearOldDimSize = (_clearDimCb.Checked == true);
             _sourceSettings.AutoDirectMode = (_autoModeDrop.SelectedIndex == 0);
+            int selAlign = _rowAlignDrop.SelectedIndex;
+            if (selAlign < 0 || selAlign > 2) selAlign = 0;
+            _sourceSettings.FlattenRowAlignMode = selAlign;
             _sourceSettings.Gap = gap;
             _sourceSettings.PerRow = perRow;
 

@@ -166,6 +166,100 @@ $allAliases = [BoardTools.Core.BoardAliasHelper]::GetAllAliases()
 Assert-True ($allAliases -ne $null) 'BoardAliasHelper.GetAllAliases returns non-null safely outside Rhino'
 Assert-True ([BoardTools.Core.BoardAliasHelper]::NormalizeCommandToken('! _BT_SplitGap') -eq 'bt_splitgap') 'BoardAliasHelper.NormalizeCommandToken strips prefixes'
 
+# 11. FlattenAlignToSourceZ default & round-trip
+Assert-True ($sDef.FlattenAlignToSourceZ -eq $true) 'Empty JSON defaults FlattenAlignToSourceZ to true'
+$sZ = New-Object BoardTools.Core.BoardSettings
+$sZ.FlattenAlignToSourceZ = $false
+$sZ2 = [BoardTools.Core.BoardSettings]::Deserialize([BoardTools.Core.BoardSettings]::Serialize($sZ))
+Assert-True ($sZ2.FlattenAlignToSourceZ -eq $false) 'FlattenAlignToSourceZ round-trip preserves false'
+
+# 12. BatchRotateEngine gap preservation & Z alignment math verification
+$origBoxes = New-Object 'System.Collections.Generic.List[BoardTools.Core.BoxSpec]'
+$origBoxes.Add((New-Object BoardTools.Core.BoxSpec(0, 0.0, 1000.0, 0.0, 500.0, -3500.0, -3480.0)))
+$origBoxes.Add((New-Object BoardTools.Core.BoxSpec(1, 1100.0, 2100.0, 0.0, 500.0, -3500.0, -3480.0)))   # gap = 100
+$origBoxes.Add((New-Object BoardTools.Core.BoxSpec(2, 2350.0, 3350.0, 0.0, 500.0, -3500.0, -3480.0)))   # gap = 250
+
+$layout = [BoardTools.Core.BatchRotateEngine]::AnalyzeLayout($origBoxes)
+Assert-True ($layout.Rows.Count -eq 1 -and $layout.Rows[0].ItemIndices.Count -eq 3) 'BatchRotateEngine detects 1 row of 3 boards'
+Assert-True ([Math]::Abs($layout.Rows[0].GapsX[0] - 100.0) -lt 1e-6 -and [Math]::Abs($layout.Rows[0].GapsX[1] - 250.0) -lt 1e-6) 'Records exact per-pair gaps (100, 250)'
+
+# Simulate 90deg planar rotation (width/depth swapped: 500x1000x20) + Z shifted to -3510
+$rotBoxes = New-Object 'System.Collections.Generic.List[BoardTools.Core.BoxSpec]'
+$rotBoxes.Add((New-Object BoardTools.Core.BoxSpec(0, 250.0, 750.0, -250.0, 750.0, -3510.0, -3490.0)))
+$rotBoxes.Add((New-Object BoardTools.Core.BoxSpec(1, 1350.0, 1850.0, -250.0, 750.0, -3510.0, -3490.0)))
+$rotBoxes.Add((New-Object BoardTools.Core.BoxSpec(2, 2600.0, 3100.0, -250.0, 750.0, -3510.0, -3490.0)))
+
+$offsets = [BoardTools.Core.BatchRotateEngine]::ComputeRearrangedTranslations($layout, $rotBoxes, $origBoxes, $true, $true)
+$new0MinX = $rotBoxes[0].MinX + $offsets[0][0]
+$new0MaxX = $rotBoxes[0].MaxX + $offsets[0][0]
+$new1MinX = $rotBoxes[1].MinX + $offsets[1][0]
+$new1MaxX = $rotBoxes[1].MaxX + $offsets[1][0]
+$new2MinX = $rotBoxes[2].MinX + $offsets[2][0]
+$new0MinZ = $rotBoxes[0].MinZ + $offsets[0][2]
+
+Assert-True ([Math]::Abs($new0MinX - 0.0) -lt 1e-6) 'First board keeps AnchorLeftX=0'
+Assert-True ([Math]::Abs(($new1MinX - $new0MaxX) - 100.0) -lt 1e-6) 'Gap between board 0 and 1 stays exactly 100mm after rotation'
+Assert-True ([Math]::Abs(($new2MinX - $new1MaxX) - 250.0) -lt 1e-6) 'Gap between board 1 and 2 stays exactly 250mm after rotation'
+Assert-True ([Math]::Abs($new0MinZ - (-3500.0)) -lt 1e-6) 'Bottom Z aligns back to original -3500mm'
+
+# 13. BoardSettings.FlattenRowAlignMode default & round-trip
+Assert-True ($sDef.FlattenRowAlignMode -eq 0) 'Empty JSON defaults FlattenRowAlignMode to 0 (Bottom)'
+$sRa1 = New-Object BoardTools.Core.BoardSettings
+$sRa1.FlattenRowAlignMode = 1
+$sRa1b = [BoardTools.Core.BoardSettings]::Deserialize([BoardTools.Core.BoardSettings]::Serialize($sRa1))
+Assert-True ($sRa1b.FlattenRowAlignMode -eq 1) 'FlattenRowAlignMode round-trip preserves 1 (Center)'
+$sRa2 = New-Object BoardTools.Core.BoardSettings
+$sRa2.FlattenRowAlignMode = 2
+$sRa2b = [BoardTools.Core.BoardSettings]::Deserialize([BoardTools.Core.BoardSettings]::Serialize($sRa2))
+Assert-True ($sRa2b.FlattenRowAlignMode -eq 2) 'FlattenRowAlignMode round-trip preserves 2 (Top)'
+
+# 14. BatchRotateEngine.ComputeLevelAngleDeg tests (positive/negative/reversed/90/coincident)
+Assert-True ([Math]::Abs([BoardTools.Core.BatchRotateEngine]::ComputeLevelAngleDeg(100.0, 100.0) - (-45.0)) -lt 1e-6) 'ComputeLevelAngleDeg +45deg slope -> -45deg rotation'
+Assert-True ([Math]::Abs([BoardTools.Core.BatchRotateEngine]::ComputeLevelAngleDeg(100.0, -100.0) - 45.0) -lt 1e-6) 'ComputeLevelAngleDeg -45deg slope -> +45deg rotation'
+Assert-True ([Math]::Abs([BoardTools.Core.BatchRotateEngine]::ComputeLevelAngleDeg(-100.0, -100.0) - (-45.0)) -lt 1e-6) 'ComputeLevelAngleDeg reversed pick avoids 180deg flip'
+Assert-True ([Math]::Abs([BoardTools.Core.BatchRotateEngine]::ComputeLevelAngleDeg(0.0, 100.0) - (-90.0)) -lt 1e-6) 'ComputeLevelAngleDeg vertical +Y -> -90deg'
+Assert-True ([Math]::Abs([BoardTools.Core.BatchRotateEngine]::ComputeLevelAngleDeg(0.0, -100.0) - (-90.0)) -lt 1e-6) 'ComputeLevelAngleDeg vertical -Y -> -90deg (range (-90,90])'
+Assert-True ([Math]::Abs([BoardTools.Core.BatchRotateEngine]::ComputeLevelAngleDeg(0.0, 0.0)) -lt 1e-9) 'ComputeLevelAngleDeg coincident points -> 0deg'
+
+# 15. BuildCombinedRotationForPart method & TargetPartIndex filtering check (Transform avoids native rhcommon_c ctor)
+$breType = $asm.GetType('BoardTools.Core.BatchRotateEngine')
+$partRotMethod = $breType.GetMethod('BuildCombinedRotationForPart')
+Assert-True ($partRotMethod -ne $null) 'BatchRotateEngine exposes BuildCombinedRotationForPart'
+$stGlobal = New-Object BoardTools.Core.RotateStep(2, 90.0, 'G')
+$stPart1 = New-Object BoardTools.Core.RotateStep(2, 15.0, 'P1', 1)
+Assert-True ($stGlobal.TargetPartIndex -eq -1 -and $stPart1.TargetPartIndex -eq 1) 'RotateStep TargetPartIndex defaults to -1 and stores specific part index'
+
+# 16. 7-param ComputeRearrangedTranslations: Bottom, customRefY, Top, multi-row
+$alignOrig = New-Object 'System.Collections.Generic.List[BoardTools.Core.BoxSpec]'
+$alignOrig.Add((New-Object BoardTools.Core.BoxSpec(0, 0.0, 500.0, 100.0, 400.0, 0.0, 18.0)))     # row0 height=300, minY=100, maxY=400
+$alignOrig.Add((New-Object BoardTools.Core.BoxSpec(1, 600.0, 1100.0, 80.0, 580.0, 0.0, 18.0)))   # row0 height=500, gap=100
+$alignOrig.Add((New-Object BoardTools.Core.BoxSpec(2, 0.0, 500.0, -500.0, -200.0, 0.0, 18.0)))   # row1 height=300, rowGap=280 (80 - (-200))
+$alignOrig.Add((New-Object BoardTools.Core.BoxSpec(3, 650.0, 1150.0, -550.0, -150.0, 0.0, 18.0)))# row1 height=400, gap=150
+
+$alignLayout = [BoardTools.Core.BatchRotateEngine]::AnalyzeLayout($alignOrig)
+Assert-True ($alignLayout.Rows.Count -eq 2) 'AnalyzeLayout detects 2 rows'
+
+$nullRefY = New-Object 'System.Nullable[double]'
+$offBottom = [BoardTools.Core.BatchRotateEngine]::ComputeRearrangedTranslations($alignLayout, $alignOrig, $alignOrig, $true, $true, [BoardTools.Core.RowAlignMode]::Bottom, $nullRefY)
+$b0MinY = $alignOrig[0].MinY + $offBottom[0][1]
+$b1MinY = $alignOrig[1].MinY + $offBottom[1][1]
+$b2MinY = $alignOrig[2].MinY + $offBottom[2][1]
+$b3MinY = $alignOrig[3].MinY + $offBottom[3][1]
+Assert-True ([Math]::Abs($b0MinY - 100.0) -lt 1e-6 -and [Math]::Abs($b1MinY - 100.0) -lt 1e-6) 'Bottom align levels row0 to first board bottom (Y=100)'
+Assert-True ([Math]::Abs($b2MinY - $b3MinY) -lt 1e-6) 'Bottom align levels row1 boards together'
+$row0Bottom = $b0MinY
+$row1Top = [Math]::Max(($alignOrig[2].MaxY + $offBottom[2][1]), ($alignOrig[3].MaxY + $offBottom[3][1]))
+Assert-True ([Math]::Abs(($row0Bottom - $row1Top) - $alignLayout.RowGapsY[0]) -lt 1e-6) 'Multi-row bottom align preserves exact row Y gap with no overlap'
+
+$customRefY = New-Object 'System.Nullable[double]' 250.0
+$offRef = [BoardTools.Core.BatchRotateEngine]::ComputeRearrangedTranslations($alignLayout, $alignOrig, $alignOrig, $true, $true, [BoardTools.Core.RowAlignMode]::Bottom, $customRefY)
+Assert-True ([Math]::Abs(($alignOrig[0].MinY + $offRef[0][1]) - 250.0) -lt 1e-6 -and [Math]::Abs(($alignOrig[1].MinY + $offRef[1][1]) - 250.0) -lt 1e-6) 'Custom reference Y snaps row0 bottoms precisely to Y=250'
+
+$offTop = [BoardTools.Core.BatchRotateEngine]::ComputeRearrangedTranslations($alignLayout, $alignOrig, $alignOrig, $true, $true, [BoardTools.Core.RowAlignMode]::Top, $nullRefY)
+$t0MaxY = $alignOrig[0].MaxY + $offTop[0][1]
+$t1MaxY = $alignOrig[1].MaxY + $offTop[1][1]
+Assert-True ([Math]::Abs($t0MaxY - 400.0) -lt 1e-6 -and [Math]::Abs($t1MaxY - 400.0) -lt 1e-6) 'Top align levels row0 tops to first board top (Y=400)'
+
 Write-Host ''
 Write-Host "Summary: $script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) {

@@ -37,6 +37,11 @@ namespace BoardTools.Core
         public int PerRow { get; set; }
         public bool AutoDirectMode { get; set; }
         public bool ClearOldDimSize { get; set; }
+        public bool FlattenAlignToSourceZ { get; set; }
+        /// <summary>
+        /// 放平排版行内对齐方式：0=底边齐平（默认），1=居中对齐，2=顶边齐平
+        /// </summary>
+        public int FlattenRowAlignMode { get; set; }
         public List<string> ToolOrder { get; set; }
         public List<ToolPref> ToolPrefs { get; set; }
 
@@ -49,6 +54,8 @@ namespace BoardTools.Core
             PerRow = 0;
             AutoDirectMode = true;
             ClearOldDimSize = false;
+            FlattenAlignToSourceZ = true;
+            FlattenRowAlignMode = 0;
             ToolOrder = new List<string>();
             ToolPrefs = new List<ToolPref>();
         }
@@ -261,6 +268,8 @@ namespace BoardTools.Core
             sb.Append("  \"perRow\": ").Append(s.PerRow.ToString(CultureInfo.InvariantCulture)).Append(",\n");
             sb.Append("  \"autoDirectMode\": ").Append(s.AutoDirectMode ? "true" : "false").Append(",\n");
             sb.Append("  \"clearOldDimSize\": ").Append(s.ClearOldDimSize ? "true" : "false").Append(",\n");
+            sb.Append("  \"flattenAlignToSourceZ\": ").Append(s.FlattenAlignToSourceZ ? "true" : "false").Append(",\n");
+            sb.Append("  \"flattenRowAlignMode\": ").Append(ClampRowAlignMode(s.FlattenRowAlignMode).ToString(CultureInfo.InvariantCulture)).Append(",\n");
 
             sb.Append("  \"toolOrder\": [");
             if (s.ToolOrder != null && s.ToolOrder.Count > 0)
@@ -335,6 +344,8 @@ namespace BoardTools.Core
             s.PerRow = Math.Max(0, GetInt(root, "perRow", s.PerRow));
             s.AutoDirectMode = GetBool(root, "autoDirectMode", s.AutoDirectMode);
             s.ClearOldDimSize = GetBool(root, "clearOldDimSize", s.ClearOldDimSize);
+            s.FlattenAlignToSourceZ = GetBool(root, "flattenAlignToSourceZ", s.FlattenAlignToSourceZ);
+            s.FlattenRowAlignMode = ClampRowAlignMode(GetInt(root, "flattenRowAlignMode", s.FlattenRowAlignMode));
 
             s.ToolOrder = new List<string>();
             object orderObj;
@@ -373,6 +384,13 @@ namespace BoardTools.Core
             }
 
             return s;
+        }
+
+        private static int ClampRowAlignMode(int mode)
+        {
+            if (mode < 0) return 0;
+            if (mode > 2) return 2;
+            return mode;
         }
 
         private static string EscapeString(string value)

@@ -1,34 +1,40 @@
 @echo off
-chcp 65001 >nul
 setlocal
-set "DIST=%~dp0dist"
-set "NEW_RHP=%DIST%\BoardTools.new.rhp"
-set "TARGET_RHP=%DIST%\BoardTools.rhp"
+cd /d "%~dp0"
+title ¸üÐÂ BoardTools ²å¼þ
 
-echo ========================================
-echo    BoardTools æ¿æå·¥å…·ç®± ä¸€é”®æ›´æ–°
-echo ========================================
-echo.
-
-if not exist "%NEW_RHP%" (
-    echo [æç¤º] æœªå‘çŽ°å¾…æ›´æ–°æ–‡ä»¶ BoardTools.new.rhpï¼Œå½“å‰æ’ä»¶å·²æ˜¯æœ€æ–°ç‰ˆæœ¬ï¼
+if not exist "dist\BoardTools.new.rhp" (
+    if exist "dist\BoardTools.rhp" (
+        echo Î´·¢ÏÖ´ý¸üÐÂÎÄ¼þ£¨dist\BoardTools.new.rhp£©£¬µ±Ç°ÒÑÊÇ×îÐÂ°æ±¾¡£
+    ) else (
+        echo Î´ÕÒµ½²å¼þÎÄ¼þ dist\BoardTools.rhp »ò dist\BoardTools.new.rhp£¬Çë¼ì²éÄ¿Â¼¡£
+    )
     pause
     exit /b 0
 )
 
 :retry
-copy /y "%NEW_RHP%" "%TARGET_RHP%" >nul 2>&1
-if errorlevel 1 (
-    echo [ç­‰å¾…] æ£€æµ‹åˆ° Rhino 8 æ­£åœ¨è¿è¡Œï¼Œæ’ä»¶æ–‡ä»¶è¢«å ç”¨ã€‚
-    echo è¯·å…ˆä¿å­˜æ¨¡åž‹å¹¶å…³é—­ Rhino 8ï¼Œç„¶åŽæŒ‰ä»»æ„é”®ç»§ç»­è¦†ç›–æ›´æ–°...
+tasklist /FI "IMAGENAME eq Rhino.exe" 2>nul | find /I "Rhino.exe" >nul
+if not errorlevel 1 (
+    echo.
+    echo ¼ì²âµ½ Rhino 8 ÕýÔÚÔËÐÐ£¬ÇëÏÈ¹Ø±ÕËùÓÐ Rhino ´°¿Úºó°´ÈÎÒâ¼ü¼ÌÐø...
     pause >nul
     goto retry
 )
 
-del /f /q "%NEW_RHP%" >nul 2>&1
+copy /y "dist\BoardTools.new.rhp" "dist\BoardTools.rhp" >nul
+if errorlevel 1 (
+    echo.
+    echo ²å¼þÎÄ¼þÈÔ±»Õ¼ÓÃ£¬ÇëÈ·ÈÏ Rhino ÒÑÍêÈ«¹Ø±Õºó°´ÈÎÒâ¼üÖØÊÔ...
+    pause >nul
+    goto retry
+)
+
+del /f /q "dist\BoardTools.new.rhp"
 echo.
-echo [æˆåŠŸ] æ’ä»¶å·²æ›´æ–°å®Œæˆï¼
-echo ç›´æŽ¥é‡æ–°æ‰“å¼€ Rhino 8 å³å¯ç”Ÿæ•ˆï¼Œæ— éœ€é‡æ–°æ‹–åŠ¨å®‰è£…ï¼ŒåŽŸæœ‰è®¾ç½®å…¨éƒ¨ä¿ç•™ã€‚
+echo ¸üÐÂ³É¹¦£¡ÏÖÔÚ¿ÉÒÔÖØÐÂ´ò¿ª Rhino 8 Ê¹ÓÃ×îÐÂ°æ±¾µÄ BoardTools ²å¼þ¡£
+echo.
+for %%F in ("dist\BoardTools.rhp") do echo ÎÄ¼þ: %%~fF  ´óÐ¡: %%~zF ×Ö½Ú  Ê±¼ä: %%~tF
 echo.
 pause
 exit /b 0

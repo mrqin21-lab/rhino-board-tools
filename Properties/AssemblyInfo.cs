@@ -25,5 +25,5 @@ using Rhino.PlugIns;
 // 插件固定 GUID（请勿随意修改，以便 Rhino 记忆停靠位置与加载状态）
 [assembly: Guid("C4A81F26-9D3E-4B7A-8E15-6F20B4D7A391")]
 
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
