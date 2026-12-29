@@ -129,6 +129,43 @@ Assert-True ($s2.CopyOriginal -eq $false -and $s2.IsolateDuringPick -eq $true -a
 $sDef = [BoardTools.Core.BoardSettings]::Deserialize('{}')
 Assert-True ($sDef.CopyOriginal -eq $true -and $sDef.IsolateDuringPick -eq $true -and $sDef.AutoTopMark -eq $true -and [Math]::Abs($sDef.Gap - 100.0) -lt 1e-6 -and $sDef.PerRow -eq 0 -and $sDef.AutoDirectMode -eq $true) 'Empty JSON defaults to CopyOriginal=true, Gap=100, AutoDirectMode=true'
 
+# 9. BoardSettings ToolOrder & ToolPrefs round-trip and visibility filtering
+$sAdv = New-Object BoardTools.Core.BoardSettings
+$sAdv.ToolOrder.Add('BT_FlattenManual')
+$sAdv.ToolOrder.Add('BT_DimSize')
+$p1 = New-Object BoardTools.Core.ToolPref
+$p1.CommandName = 'BT_FlattenManual'
+$p1.CustomName = 'ManualFlat'
+$p1.Alias = 'fp'
+$p1.Hidden = $false
+$p2 = New-Object BoardTools.Core.ToolPref
+$p2.CommandName = 'BT_SingleSection'
+$p2.CustomName = ''
+$p2.Alias = ''
+$p2.Hidden = $true
+$sAdv.ToolPrefs.Add($p1)
+$sAdv.ToolPrefs.Add($p2)
+
+$advJson = [BoardTools.Core.BoardSettings]::Serialize($sAdv)
+$sAdv2 = [BoardTools.Core.BoardSettings]::Deserialize($advJson)
+Assert-True ($sAdv2.ToolOrder.Count -eq 2 -and $sAdv2.ToolOrder[0] -eq 'BT_FlattenManual' -and $sAdv2.ToolOrder[1] -eq 'BT_DimSize') 'ToolOrder round-trip matches'
+$pref1 = $sAdv2.GetPref('BT_FlattenManual')
+$pref2 = $sAdv2.GetPref('BT_SingleSection')
+Assert-True ($pref1 -ne $null -and $pref1.CustomName -eq 'ManualFlat' -and $pref1.Alias -eq 'fp' -and $pref2 -ne $null -and $pref2.Hidden -eq $true) 'ToolPrefs round-trip preserves CustomName, Alias, Hidden'
+
+$orderedAll = $sAdv2.GetOrderedTools($true)
+$orderedVis = $sAdv2.GetOrderedTools($false)
+Assert-True ($orderedAll.Count -eq 11 -and $orderedAll[0].CommandName -eq 'BT_FlattenManual' -and $orderedAll[1].CommandName -eq 'BT_DimSize') 'GetOrderedTools(true) puts custom order first and keeps all 11'
+Assert-True ($orderedVis.Count -eq 10) 'GetOrderedTools(false) filters out hidden tool (actual: 10)'
+
+$sAdv2.ResetLayoutAndVisibility()
+Assert-True ($sAdv2.ToolOrder.Count -eq 0 -and $sAdv2.GetOrderedTools($false).Count -eq 11) 'ResetLayoutAndVisibility restores default order and all 11 visible'
+
+# 10. BoardAliasHelper safe execution outside Rhino
+$allAliases = [BoardTools.Core.BoardAliasHelper]::GetAllAliases()
+Assert-True ($allAliases -ne $null) 'BoardAliasHelper.GetAllAliases returns non-null safely outside Rhino'
+Assert-True ([BoardTools.Core.BoardAliasHelper]::NormalizeCommandToken('! _BT_SplitGap') -eq 'bt_splitgap') 'BoardAliasHelper.NormalizeCommandToken strips prefixes'
+
 Write-Host ''
 Write-Host "Summary: $script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) {

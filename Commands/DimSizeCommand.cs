@@ -57,6 +57,16 @@ namespace BoardTools.Commands
             string fontName = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)
                 ? "PingFang SC"
                 : "Microsoft YaHei UI";
+            try
+            {
+                if (doc.DimStyles.Current != null && doc.DimStyles.Current.Font != null && !string.IsNullOrWhiteSpace(doc.DimStyles.Current.Font.FaceName))
+                {
+                    fontName = doc.DimStyles.Current.Font.FaceName;
+                }
+            }
+            catch
+            {
+            }
 
             int created = 0;
             doc.Views.RedrawEnabled = false;

@@ -29,15 +29,16 @@
 
 ## 自适应横/竖停靠面板
 
-- 停靠在**顶部/底部**时自动横向流式排开，停靠在**左侧/右侧**时自动转为单列中文竖排；
+- 停靠在**顶部/底部**时自动横向流式排开，停靠在**左侧/右侧**时自动转为单列中文竖排，外层带**滚轮滚动防截断**；
+- 支持**防误触自由拖拽排序**（横/竖排均支持，拖动超过 6px 触发，顺序永久保存），右键任意按钮可**设置快捷键（命令别名，实时冲突提醒并同步写入 Rhino）、改显示名、上移/下移、隐藏按钮与恢复默认顺序**；
 - 自动适配 Rhino 8 浅色/深色主题与系统字体（Windows `Microsoft YaHei UI` / macOS `PingFang SC`）；
-- 面板自带 **「⚙ 设置」** 按钮：统一管理保留原模型（复制放平）、临时孤立、标记「顶」字、排版间距、每行数量、自动放平方式与清除旧三围标注，永久保存（Windows `%APPDATA%\BoardTools\settings.json` / macOS `~/.config/BoardTools/settings.json`），平时干活零弹窗打扰；
+- 面板自带 **「⚙ 设置」** 按钮：统一管理保留原模型（复制放平）、临时孤立、标记「顶」字、排版间距、每行数量、自动放平方式、清除旧三围标注、显示/隐藏按钮与恢复默认排序，永久保存（Windows `%APPDATA%\BoardTools\settings.json` / macOS `~/.config/BoardTools/settings.json`），平时干活零弹窗打扰；
 - 面板自带 **「导入到常用命令」** 按钮，可一键备份并合并到 [rhino-quick-cmd](https://github.com/mrqin21-lab/rhino-quick-cmd) 的配置中。
 
 ## 安装方法（Win & Mac 通用）
 
 1. 前往 [Releases](https://github.com/mrqin21-lab/rhino-board-tools/releases) 下载最新的安装包：
-   - **推荐（Win + Mac 通用）**：**`boardtools-1.1.2-rh8_0-any.yak`**（Rhino 官方跨平台包）
+   - **推荐（Win + Mac 通用）**：**`boardtools-1.2.0-rh8_0-any.yak`**（Rhino 官方跨平台包）
    - **备用单文件**：**`BoardTools.rhp`**（`net7.0`）
 2. **直接把文件拖进 Rhino 8 窗口**完成安装（Mac 用户若提示需要重启 Rhino，重启 Rhino 8 即可生效）。
 3. 在 Rhino 命令行输入 **`BoardTools`** 或 **`板材工具箱`** 回车，即可打开面板并拖动停靠。
