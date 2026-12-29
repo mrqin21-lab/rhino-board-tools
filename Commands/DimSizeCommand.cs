@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using BoardTools.Core;
+using Rhino;
+using Rhino.Commands;
+using Rhino.DocObjects;
+using Rhino.Geometry;
+using Rhino.Input;
+using Rhino.Input.Custom;
+
+namespace BoardTools.Commands
+{
+    /// <summary>
+    /// 批量三围尺寸标注命令（整合自 标注尺寸.py，输出到独立「尺寸标注」图层）
+    /// </summary>
+    public class DimSizeCommand : Command
+    {
+        private const double WidthRatio = 0.8;
+        private const double HeightRatio = 0.35;
+        private const double GapRatio = 0.06;
+
+        public override string EnglishName
+        {
+            get { return "BT_DimSize"; }
+        }
+
+        protected override Result RunCommand(RhinoDoc doc, RunMode mode)
+        {
+            GetObject go = new GetObject();
+            go.SetCommandPrompt("选择要标注 X/Y/Z 三围尺寸的物体");
+            go.SubObjectSelect = false;
+            go.EnablePreSelect(true, true);
+            go.GetMultiple(1, 0);
+            if (go.CommandResult() != Result.Success)
+            {
+                return go.CommandResult();
+            }
+
+            List<RhinoObject> objs = new List<RhinoObject>();
+            for (int i = 0; i < go.ObjectCount; i++)
+            {
+                RhinoObject o = go.Object(i).Object();
+                if (o != null && !(o.Geometry is TextDot)) objs.Add(o);
+            }
+            if (objs.Count == 0) return Result.Cancel;
+
+            bool clearOld = DocHelper.GetParam<bool>("DimSize_ClearOld", false);
+            OptionToggle tgClear = new OptionToggle(clearOld, "保留旧标注", "清除旧标注");
+            GetOption opt = new GetOption();
+            opt.SetCommandPrompt("设置后按回车生成标注");
+            opt.AcceptNothing(true);
+            opt.AddOptionToggle("旧标注", ref tgClear);
+            while (true)
+            {
+                GetResult r = opt.Get();
+                if (r == GetResult.Option) continue;
+                if (r == GetResult.Nothing) break;
+                return Result.Cancel;
+            }
+            clearOld = tgClear.CurrentValue;
+            DocHelper.SetParam<bool>("DimSize_ClearOld", clearOld);
+
+            int layerIdx = DocHelper.EnsureLayer(doc, DocHelper.LayerDimSize, System.Drawing.Color.Red);
+            DimensionStyle style = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle();
+            style.TextHeight = 10.0;
+
+            int created = 0;
+            doc.Views.RedrawEnabled = false;
+            try
+            {
+                if (clearOld)
+                {
+                    RhinoObject[] oldObjs = doc.Objects.FindByLayer(doc.Layers[layerIdx]);
+                    if (oldObjs != null)
+                    {
+                        for (int i = 0; i < oldObjs.Length; i++)
+                        {
+                            doc.Objects.Delete(oldObjs[i].Id, true);
+                        }
+                    }
+                }
+
+                ObjectAttributes attr = new ObjectAttributes();
+                attr.LayerIndex = layerIdx;
+                attr.ColorSource = ObjectColorSource.ColorFromObject;
+                attr.ObjectColor = System.Drawing.Color.Red;
+
+                for (int i = 0; i < objs.Count; i++)
+                {
+                    BoundingBox bb = objs[i].Geometry.GetBoundingBox(true);
+                    if (!bb.IsValid) continue;
+                    double dx = bb.Max.X - bb.Min.X;
+                    double dy = bb.Max.Y - bb.Min.Y;
+                    double dz = bb.Max.Z - bb.Min.Z;
+                    if (dx <= 1e-6 || dy <= 1e-6) continue;
+
+                    double cx = (bb.Min.X + bb.Max.X) * 0.5;
+                    Point3d anchor = new Point3d(cx, bb.Min.Y - dy * GapRatio, bb.Min.Z);
+                    Plane pl = new Plane(anchor, Vector3d.XAxis, Vector3d.YAxis);
+
+                    string text = "X: " + dx.ToString("F1") + "\nY: " + dy.ToString("F1") + "\nZ: " + dz.ToString("F1");
+                    TextEntity te = TextEntity.Create(text, pl, style, false, 0.0, 0.0);
+                    if (te == null) continue;
+                    te.TextHeight = 10.0;
+                    te.Justification = TextJustification.TopCenter;
+
+                    BoundingBox tb = te.GetBoundingBox(true);
+                    if (tb.IsValid)
+                    {
+                        double tw = tb.Max.X - tb.Min.X;
+                        double th = tb.Max.Y - tb.Min.Y;
+                        if (tw > 1e-6 && th > 1e-6)
+                        {
+                            double scale = Math.Min(dx * WidthRatio / tw, dy * HeightRatio / th);
+                            te.Transform(Transform.Scale(anchor, scale));
+                        }
+                    }
+
+                    Guid tid = doc.Objects.AddText(te, attr);
+                    if (tid != Guid.Empty) created++;
+                }
+            }
+            finally
+            {
+                doc.Views.RedrawEnabled = true;
+                doc.Views.Redraw();
+            }
+
+            RhinoApp.WriteLine("三围尺寸标注完成：共生成 " + created + " 组标注（图层：「尺寸标注」）。");
+            return Result.Success;
+        }
+    }
+}
