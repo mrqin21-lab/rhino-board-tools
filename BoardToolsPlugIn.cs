@@ -38,20 +38,13 @@ namespace BoardTools
 
         private void RegisterBoardToolsPanel()
         {
-            try
-            {
-                Panels.RegisterPanel(
-                    this,
-                    typeof(BoardToolsPanel),
-                    "板材工具箱",
-                    typeof(BoardToolsPlugIn).Assembly,
-                    "BoardTools.Resources.panel_icon.svg",
-                    PanelType.System);
-            }
-            catch
-            {
-                Panels.RegisterPanel(this, typeof(BoardToolsPanel), "板材工具箱", (System.Drawing.Icon)null, PanelType.System);
-            }
+            Panels.RegisterPanel(
+                this,
+                typeof(BoardToolsPanel),
+                "板材工具箱",
+                typeof(BoardToolsPlugIn).Assembly,
+                "BoardTools.Resources.panel_icon.svg",
+                PanelType.System);
         }
     }
 }
