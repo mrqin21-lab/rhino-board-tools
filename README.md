@@ -1,65 +1,58 @@
 # BoardTools — 犀牛 8 板材拆块与放平排版工具箱
 
-面向板材加工、雕塑与异形构件生产的 Windows 版 **Rhino 8 原生插件**，打通 **拆块 → 编号 → 放平排版 → 旋转 → 立体编号 → 查询 → 三围标注 → 端面下料单** 全流程。单文件零第三方依赖，拖进犀牛即用。
+[![Build & Release](https://github.com/mrqin21-lab/rhino-board-tools/actions/workflows/release.yml/badge.svg)](https://github.com/mrqin21-lab/rhino-board-tools/actions/workflows/release.yml)
+
+面向板材加工、雕塑与异形构件生产的 **Rhino 8 原生插件**，支持 **Windows & macOS（Apple Silicon M 系列 / Intel）双平台**，打通 **拆块 → 编号 → 放平排版 → 旋转 → 立体编号 → 查询 → 三围标注 → 端面下料单** 全流程，零第三方依赖。
+
+## 支持平台
+
+| 平台 | Rhino 版本 | 状态 |
+| :--- | :--- | :--- |
+| **Windows** | Rhino 8 (`net7.0`) | ✅ 全部 11 个工具完整支持 |
+| **macOS (M1/M2/M3/M4 & Intel)** | Rhino 8 (`net7.0`) | ✅ 全部 11 个工具完整支持 |
 
 ## 11 个内置工具一览
 
 | 按钮名 | 命令名 | 核心功能与亮点 |
 | :--- | :--- | :--- |
-| **拆块留板缝** | `BT_SplitGap` | 支持统一点选 / 统一高度 / 自定义厚度；游标累加不吞板厚；精准包围盒修复弧面高度算偏；完整保留 U/C 形多块分离体；坏块 `IsValid` 原子保护不丢原物体 |
+| **拆块留板缝** | `BT_SplitGap` | 统一点选 / 统一高度 / 自定义厚度；游标累加不吞板厚；精准包围盒修复弧面高度算偏；完整保留 U/C 形多块分离体；坏块 `IsValid` 原子保护不丢原物体 |
 | **一键分割** | `BT_SmartSplit` | 按 X/Y/Z 方向与数量等分（平行切割 / 垂直曲线切线），继承原图层属性并带坏块保护 |
-| **编号管理** | `BT_NameManager` | 点选编号、批量按坐标排序编号、显示编号、开关标注、清除编号；通过 `UserString` 精确绑定物件与 TextDot，防重复叠标、防清除时误删其他标注 |
+| **编号管理** | `BT_NameManager` | 点选编号、批量按坐标排序编号、显示编号、开关标注、清除编号；通过 `UserString` 精确绑定物件与 TextDot，防重复叠标、防清除误删 |
 | **自动放平** | `BT_FlattenAuto` | 支持「一键全自动」与「逐块点面（免 `Ctrl+Shift`）」双模式，自动按世界 `+Z` 摆正上下并带走原编号 |
-| **手动放平** | `BT_FlattenManual` | **防误捕捉五道防线**（详见下方），语义三点同时决定水平线与正反朝向 |
+| **手动放平** | `BT_FlattenManual` | **防误捕捉五道防线**（临时孤立、表面锁死、语义三点实时预览、歪斜报警、平度体检 + 单块微调） |
 | **一键旋转** | `BT_Rotate180` | 固定以**板材自身形心/中心**绕 Y 轴翻转 180°（不被边缘文字点拉偏），自动带动绑定编号和“顶”标记 |
 | **厚度编号** | `BT_SolidNumber` | 根据物件 `Name` 批量生成带孔洞立体厚度编号（独立「立体编号」图层，命令行单行参数记忆，关重绘高速执行） |
 | **编号查询** | `BT_NameQuery` | 轻量实时搜索窗（支持逗号批量查询），优先读物件 `Name` 兼容旧 `TextDot`，平滑定位不卡死，支持「图面点选反查」 |
 | **三围标注** | `BT_DimSize` | 批量在物体下方生成自适应比例的 `X / Y / Z` 三围文字标注（输出至「尺寸标注」图层） |
-| **下料单截面** | `BT_CutListSection` | 批量提取左右垂直端面压平轮廓，按自然编号成对排版并标注宽高（`CUT` / `TEXT` 图层，排完保持选中便于直接导出 DWG/DXF） |
+| **下料单截面** | `BT_CutListSection` | 批量提取左右垂直端面压平轮廓，按自然编号成对排版并标注宽高（`CUT` / `TEXT` 图层，排完保持选中便于直接导出） |
 | **单面截面** | `BT_SingleSection` | 免 `Ctrl+Shift` 直选单个平面端面，提取闭合轮廓并生成炸开文字曲线群组 |
 
-## 核心亮点
+## 自适应横/竖停靠面板
 
-### 1. 拆块留板缝：工程级几何防错
-- **游标累加防坍缩**：板缝是在设计厚度之外额外插入，不侵占任何一块的实际厚度，多段累加不跑偏；板缝设为 `0` 时自动单刀切割无废料。
-- **精准极值**：使用 `brep.GetBoundingBox(plane)` 而非仅遍历顶点，避免弧面凸起处高度算偏。
-- **多分离体保留 & 容差重试**：U/C 形或拱门结构切割产生多块分离体时全部保留；自动 4 级容差重试（`1x / 5x / 20x / 50x`）；任一块未通过 `IsValid` 校验则拒绝提交并完整保留原物体。
-
-### 2. 防误捕捉放平排版（5 道防线）
-针对三维模型堆里**“容易误捕捉、最后放不平”**的常见痛点，内置 5 层保护：
-1. **自动临时孤立当前块 + 柔和缩放聚焦**：视野只留当前块，退出或按 `Esc` 100% 自动恢复全部显示（命令行 `I` 可随时开关）。
-2. **光标物理锁定当前零件**：点面模式下底层锁死只认当前物件子面（免 `Ctrl+Shift`）；三点模式使用 `GetPoint.Constrain` 把光标锁定在当前零件表面（`C` 可随时切换）。
-3. **语义三点实时蓝面预览**：依次点 **① 底边左 → ② 底边右（水平基准） → ③ 上方/正面点（朝上 + 正面）**，实时渲染绿色基准线、半透明蓝面与「顶 +Y / 正面 +Z」箭头，按 `U` 可撤回上一点。
-4. **歪斜夹角报警**：选出的三点平面若与主平面夹角落在 `5°~85°`，自动提醒疑似误吸到背面厚度边。
-5. **平度体检 + 收尾单块微调**：排布后自动检测所有板材 Z 厚度并高亮异常翘起块；收尾阶段可**单点板材原地翻面 180°**、`R` 转 90°、`P` 单块重选基准面原地放平、`A` 全员翻 180°，回车自动贴齐 `Z=0` 并拉齐间距。
-
-### 3. 自适应横/竖停靠面板
 - 停靠在**顶部/底部**时自动横向流式排开，停靠在**左侧/右侧**时自动转为单列中文竖排；
-- 自适应 Rhino 8 浅色/深色主题；
+- 自动适配 Rhino 8 浅色/深色主题与系统字体（Windows `Microsoft YaHei UI` / macOS `PingFang SC`）；
 - 面板自带 **「导入到常用命令」** 按钮，可一键备份并合并到 [rhino-quick-cmd](https://github.com/mrqin21-lab/rhino-quick-cmd) 的配置中。
 
-## 2 步快速安装
+## 安装方法（Win & Mac 通用）
 
-1. 前往本仓库 [Releases](https://github.com/mrqin21-lab/rhino-board-tools/releases) 下载最新的 **`BoardTools.rhp`**，**直接拖进 Rhino 8 窗口**完成安装。
-2. 在 Rhino 命令行输入 **`BoardTools`** 或 **`板材工具箱`** 回车，即可打开面板并拖动停靠。
+1. 前往 [Releases](https://github.com/mrqin21-lab/rhino-board-tools/releases) 下载最新的安装包：
+   - **推荐（Win + Mac 通用）**：**`boardtools-1.1.0-rh8_0-any.yak`**（Rhino 官方跨平台包）
+   - **备用单文件**：**`BoardTools.rhp`**（`net7.0`）
+2. **直接把文件拖进 Rhino 8 窗口**完成安装（Mac 用户若提示需要重启 Rhino，重启 Rhino 8 即可生效）。
+3. 在 Rhino 命令行输入 **`BoardTools`** 或 **`板材工具箱`** 回车，即可打开面板并拖动停靠。
 
-## 从源码编译（无需安装 Visual Studio）
+## 从源码编译
 
-插件采用严格 C# 5.0 语法编写，使用 Windows 自带 .NET Framework `csc.exe` 即可一键编译，零第三方依赖：
-
-```powershell
-# 编译（会自动从注册表定位本机 Rhino 8 安装目录）
-powershell -ExecutionPolicy Bypass -File .\build.ps1
-
-# 运行自动化校验测试
-powershell -ExecutionPolicy Bypass -File .\verify.ps1
+```bash
+# 任意安装了 .NET 8 SDK 的 Windows / macOS / Linux 机器均可编译
+dotnet build BoardTools.csproj -c Release
 ```
+
+Windows 无 Visual Studio / .NET SDK 时，也可直接运行 `powershell -ExecutionPolicy Bypass -File .\build.ps1` 使用系统自带 `csc.exe` 编译。
 
 ## 联动推荐
 
-搭配兄弟开源插件使用体验更佳：
-
-- [**rhino-quick-cmd（犀牛 8 常用命令快捷面板 + 输入法自动切换）**](https://github.com/mrqin21-lab/rhino-quick-cmd)
+- [**rhino-quick-cmd（犀牛 8 常用命令快捷面板 · Win & Mac 双平台）**](https://github.com/mrqin21-lab/rhino-quick-cmd)
 
 ## 开源协议
 

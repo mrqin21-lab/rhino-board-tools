@@ -49,7 +49,10 @@ namespace BoardTools.UI
             {
                 try
                 {
-                    _font = new Font("Microsoft YaHei UI", 9.5f);
+                    string fontFamily = RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+                        ? "PingFang SC"
+                        : "Microsoft YaHei UI";
+                    _font = new Font(fontFamily, 9.5f);
                 }
                 catch
                 {

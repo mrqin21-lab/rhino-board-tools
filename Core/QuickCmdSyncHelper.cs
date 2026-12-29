@@ -126,7 +126,15 @@ namespace BoardTools.Core
 
                 string tmp = cfgPath + ".tmp";
                 File.WriteAllText(tmp, raw, Utf8NoBom);
-                File.Replace(tmp, cfgPath, null, true);
+                try
+                {
+                    File.Replace(tmp, cfgPath, null, true);
+                }
+                catch
+                {
+                    File.Copy(tmp, cfgPath, true);
+                    File.Delete(tmp);
+                }
 
                 message = "同步成功！新增 " + toAppend.Count + " 个板材工具命令，升级 " + upgraded + " 条旧桌面脚本。\n\n请重新打开「常用命令」面板（或重启 Rhino）查看最新列表。";
                 return cfgPath;
