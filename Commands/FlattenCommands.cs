@@ -48,77 +48,43 @@ namespace BoardTools.Commands
     /// </summary>
     internal static class FlattenWorkflow
     {
-        public static bool AskOptions(bool isAutoCommand, out FlattenOptions opts)
+        /// <summary>
+        /// 从持久化设置加载排版参数，并自动将排版起点放在所选原模型右侧空地（绝不重叠）
+        /// </summary>
+        public static FlattenOptions BuildOptionsFromSettings(List<RhinoObject> selectedObjs)
         {
-            opts = new FlattenOptions();
-            opts.CopyOriginal = DocHelper.GetParam<bool>("Flat_Copy", true);
-            opts.IsolateDuringPick = DocHelper.GetParam<bool>("Flat_Isolate", true);
-            opts.Gap = DocHelper.GetParam<double>("Flat_Gap", 100.0);
-            opts.PerRow = DocHelper.GetParam<int>("Flat_PerRow", 0);
-            opts.AutoTopMark = DocHelper.GetParam<bool>("Flat_TopMark", true);
-            opts.AutoModeDirect = DocHelper.GetParam<bool>("Flat_AutoDirect", true);
+            BoardSettings s = BoardSettings.Load();
+            FlattenOptions opts = new FlattenOptions();
+            opts.CopyOriginal = s.CopyOriginal;
+            opts.IsolateDuringPick = s.IsolateDuringPick;
+            opts.Gap = Math.Max(0.0, s.Gap);
+            opts.PerRow = Math.Max(0, s.PerRow);
+            opts.AutoTopMark = s.AutoTopMark;
+            opts.AutoModeDirect = s.AutoDirectMode;
 
-            OptionToggle tgCopy = new OptionToggle(opts.CopyOriginal, "移动原物体", "复制留底");
-            OptionToggle tgIsolate = new OptionToggle(opts.IsolateDuringPick, "关", "开");
-            OptionDouble odGap = new OptionDouble(opts.Gap, 0.0, 100000.0);
-            OptionInteger oiPerRow = new OptionInteger(opts.PerRow, 0, 200);
-            OptionToggle tgTop = new OptionToggle(opts.AutoTopMark, "否", "是");
-            OptionToggle tgAutoMode = new OptionToggle(opts.AutoModeDirect, "逐块点面", "一键全自动");
-
-            GetOption go = new GetOption();
-            go.SetCommandPrompt(isAutoCommand ? "自动放平参数（设置完按回车开始）" : "手动放平参数（设置完按回车开始）");
-            go.AcceptNothing(true);
-            if (isAutoCommand)
+            BoundingBox allBb = BoundingBox.Empty;
+            if (selectedObjs != null)
             {
-                go.AddOptionToggle("模式", ref tgAutoMode);
-            }
-            go.AddOptionToggle("保留原模型", ref tgCopy);
-            go.AddOptionToggle("孤立当前块", ref tgIsolate);
-            go.AddOptionDouble("间距", ref odGap);
-            go.AddOptionInteger("每行数量", ref oiPerRow, "0=全部排一行");
-            go.AddOptionToggle("标记顶字", ref tgTop);
-
-            while (true)
-            {
-                GetResult r = go.Get();
-                if (r == GetResult.Option) continue;
-                if (r == GetResult.Nothing) break;
-                return false;
+                for (int i = 0; i < selectedObjs.Count; i++)
+                {
+                    if (selectedObjs[i] != null && selectedObjs[i].Geometry != null)
+                    {
+                        allBb.Union(selectedObjs[i].Geometry.GetBoundingBox(true));
+                    }
+                }
             }
 
-            opts.CopyOriginal = tgCopy.CurrentValue;
-            opts.IsolateDuringPick = tgIsolate.CurrentValue;
-            opts.Gap = odGap.CurrentValue;
-            opts.PerRow = oiPerRow.CurrentValue;
-            opts.AutoTopMark = tgTop.CurrentValue;
-            opts.AutoModeDirect = tgAutoMode.CurrentValue;
-
-            DocHelper.SetParam<bool>("Flat_Copy", opts.CopyOriginal);
-            DocHelper.SetParam<bool>("Flat_Isolate", opts.IsolateDuringPick);
-            DocHelper.SetParam<double>("Flat_Gap", opts.Gap);
-            DocHelper.SetParam<int>("Flat_PerRow", opts.PerRow);
-            DocHelper.SetParam<bool>("Flat_TopMark", opts.AutoTopMark);
-            DocHelper.SetParam<bool>("Flat_AutoDirect", opts.AutoModeDirect);
-
-            GetPoint gp = new GetPoint();
-            gp.SetCommandPrompt("点击排版起点（建议选在空地上，避免叠在原模型原点）");
-            gp.AcceptNothing(true);
-            GetResult pr = gp.Get();
-            if (pr == GetResult.Point)
+            if (allBb.IsValid)
             {
-                opts.StartOrigin = gp.Point();
-                opts.StartOrigin.Z = 0.0;
-            }
-            else if (pr == GetResult.Nothing)
-            {
-                opts.StartOrigin = Point3d.Origin;
+                double sideGap = Math.Max(opts.Gap * 2.0, 300.0);
+                opts.StartOrigin = new Point3d(allBb.Max.X + sideGap, allBb.Center.Y, 0.0);
             }
             else
             {
-                return false;
+                opts.StartOrigin = Point3d.Origin;
             }
 
-            return true;
+            return opts;
         }
 
         public static List<RhinoObject> SelectAndSortObjects(RhinoDoc doc)
@@ -351,14 +317,14 @@ namespace BoardTools.Commands
             while (true)
             {
                 GetObject go = new GetObject();
-                go.SetCommandPrompt("收尾微调：点选板材单独翻面180°（R=转90°  P=重选基准面  A=全部翻180°  回车=完成）");
+                go.SetCommandPrompt("检查：点单块翻面，回车完成");
                 go.GeometryFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion;
                 go.SubObjectSelect = false;
                 go.EnablePreSelect(false, false);
                 go.AcceptNothing(true);
-                int optRot90 = go.AddOption("R_转90度");
-                int optRepick = go.AddOption("P_重选基准面");
-                int optFlipAll = go.AddOption("A_全部翻180度");
+                int optFlipAll = go.AddOption("全部翻面");
+                int optRot90 = go.AddOption("转90度");
+                int optRepick = go.AddOption("重选面");
 
                 go.SetCustomGeometryFilter(delegate(RhinoObject rhObj, GeometryBase geom, ComponentIndex ci)
                 {
@@ -522,20 +488,14 @@ namespace BoardTools.Commands
             while (true)
             {
                 GetObject go = new GetObject();
-                go.SetCommandPrompt(label + "：直接点选要【贴地】的面（免 Ctrl+Shift）");
+                go.SetCommandPrompt(label + " 点选贴地面");
                 go.GeometryFilter = ObjectType.Surface;
                 go.SubObjectSelect = true;
                 go.EnablePreSelect(false, false);
                 go.AcceptNothing(true);
 
-                int opt3pt = go.AddOption("3_切三点模式");
-                int optSkip = go.AddOption("S_跳过");
-                int optBack = go.AddOption("B_上一块");
-                int optIso = -1;
-                if (iso != null)
-                {
-                    optIso = go.AddOption(iso.IsEnabled ? "I_关闭孤立" : "I_开启孤立");
-                }
+                int opt3pt = go.AddOption("三点");
+                int optSkip = go.AddOption("跳过");
 
                 // 底层锁死：只允许点选当前这一块零件的子面，杜绝手滑吸到隔壁物体
                 go.SetCustomGeometryFilter(delegate(RhinoObject rhObj, GeometryBase geom, ComponentIndex ci)
@@ -550,12 +510,6 @@ namespace BoardTools.Commands
                     int idx = go.Option().Index;
                     if (idx == opt3pt) return -2;
                     if (idx == optSkip) return 0;
-                    if (idx == optBack) return -1;
-                    if (iso != null && idx == optIso)
-                    {
-                        iso.SetEnabled(!iso.IsEnabled, targetId, null);
-                        continue;
-                    }
                     continue;
                 }
 
@@ -630,10 +584,10 @@ namespace BoardTools.Commands
                     conduit.HasCursor = false;
 
                     string prompt = step == 1
-                        ? (label + " [1/3] 点选底边左侧点")
+                        ? (label + " 点底边左")
                         : (step == 2
-                            ? (label + " [2/3] 点选底边右侧点（确定放平后的水平线）")
-                            : (label + " [3/3] 点选板材上方/正面一点（确定朝上方向）"));
+                            ? (label + " 点底边右")
+                            : (label + " 点上方正面"));
 
                     GetPoint gp = new GetPoint();
                     gp.SetCommandPrompt(prompt);
@@ -644,12 +598,8 @@ namespace BoardTools.Commands
                         gp.Constrain(targetBrep, -1, -1, false);
                     }
 
-                    int optUndo = pts.Count > 0 ? gp.AddOption("U_撤回上一点") : -1;
-                    int optFace = gp.AddOption("F_直接点面");
-                    int optConstrain = gp.AddOption(constrainSurface ? "C_解除表面锁定" : "C_开启表面锁定");
-                    int optSkip = gp.AddOption("S_跳过");
-                    int optBack = gp.AddOption("B_上一块");
-                    int optIso = iso != null ? gp.AddOption(iso.IsEnabled ? "I_关闭孤立" : "I_开启孤立") : -1;
+                    int optUndo = pts.Count > 0 ? gp.AddOption("撤回") : -1;
+                    int optSkip = gp.AddOption("跳过");
 
                     gp.DynamicDraw += delegate(object sender, GetPointDrawEventArgs e)
                     {
@@ -672,20 +622,7 @@ namespace BoardTools.Commands
                             pts.RemoveAt(pts.Count - 1);
                             continue;
                         }
-                        if (idx == optFace) return -2;
-                        if (idx == optConstrain)
-                        {
-                            constrainSurface = !constrainSurface;
-                            DocHelper.SetParam<bool>("Flat_Constrain", constrainSurface);
-                            continue;
-                        }
                         if (idx == optSkip) return 0;
-                        if (idx == optBack) return -1;
-                        if (iso != null && idx == optIso)
-                        {
-                            iso.SetEnabled(!iso.IsEnabled, targetObj.Id, null);
-                            continue;
-                        }
                         continue;
                     }
 
@@ -708,9 +645,9 @@ namespace BoardTools.Commands
                             if (FlattenEngine.CheckTiltAnomaly(candidate, targetBrep, tol, out angleDeg))
                             {
                                 GetOption warn = new GetOption();
-                                warn.SetCommandPrompt("警告：三点平面与主面夹角约 " + angleDeg.ToString("F1") + "°，疑似误吸到背面！是否仍继续？");
-                                int optRedo = warn.AddOption("重选第3点");
-                                int optKeep = warn.AddOption("仍然使用");
+                                warn.SetCommandPrompt("疑似吸到背面(夹角" + angleDeg.ToString("F0") + "°)");
+                                int optRedo = warn.AddOption("重选");
+                                int optKeep = warn.AddOption("继续");
                                 if (warn.Get() == GetResult.Option && warn.Option().Index == optKeep)
                                 {
                                     // 用户确认继续
@@ -754,8 +691,7 @@ namespace BoardTools.Commands
             List<RhinoObject> objs = FlattenWorkflow.SelectAndSortObjects(doc);
             if (objs == null || objs.Count == 0) return Result.Cancel;
 
-            FlattenOptions opts;
-            if (!FlattenWorkflow.AskOptions(true, out opts)) return Result.Cancel;
+            FlattenOptions opts = FlattenWorkflow.BuildOptionsFromSettings(objs);
 
             List<FlattenedRecord> records = new List<FlattenedRecord>();
 
@@ -922,8 +858,7 @@ namespace BoardTools.Commands
             List<RhinoObject> objs = FlattenWorkflow.SelectAndSortObjects(doc);
             if (objs == null || objs.Count == 0) return Result.Cancel;
 
-            FlattenOptions opts;
-            if (!FlattenWorkflow.AskOptions(false, out opts)) return Result.Cancel;
+            FlattenOptions opts = FlattenWorkflow.BuildOptionsFromSettings(objs);
 
             List<FlattenedRecord> records = new List<FlattenedRecord>();
             FlattenAutoCommand.RunInteractiveQueue(doc, objs, opts, true, records);

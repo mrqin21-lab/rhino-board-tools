@@ -45,21 +45,7 @@ namespace BoardTools.Commands
             }
             if (objs.Count == 0) return Result.Cancel;
 
-            bool clearOld = DocHelper.GetParam<bool>("DimSize_ClearOld", false);
-            OptionToggle tgClear = new OptionToggle(clearOld, "保留旧标注", "清除旧标注");
-            GetOption opt = new GetOption();
-            opt.SetCommandPrompt("设置后按回车生成标注");
-            opt.AcceptNothing(true);
-            opt.AddOptionToggle("旧标注", ref tgClear);
-            while (true)
-            {
-                GetResult r = opt.Get();
-                if (r == GetResult.Option) continue;
-                if (r == GetResult.Nothing) break;
-                return Result.Cancel;
-            }
-            clearOld = tgClear.CurrentValue;
-            DocHelper.SetParam<bool>("DimSize_ClearOld", clearOld);
+            bool clearOld = BoardSettings.Load().ClearOldDimSize;
 
             int layerIdx = DocHelper.EnsureLayer(doc, DocHelper.LayerDimSize, System.Drawing.Color.Red);
             DimensionStyle style = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle();

@@ -21,7 +21,7 @@ namespace BoardTools.UI
         private sealed class ButtonRect
         {
             public ToolButtonDef Tool;
-            public bool IsSyncButton;
+            public int SpecialKind; // 0=工具, 1=导入常用命令, 2=设置
             public RectangleF Rect;
             public string Label;
             public string ToolTip;
@@ -44,6 +44,7 @@ namespace BoardTools.UI
 
             public event Action<ToolButtonDef> ToolClicked;
             public event Action SyncClicked;
+            public event Action SettingsClicked;
 
             public BoardToolsDrawable()
             {
@@ -149,7 +150,7 @@ namespace BoardTools.UI
 
                         ButtonRect br = new ButtonRect();
                         br.Tool = tool;
-                        br.IsSyncButton = false;
+                        br.SpecialKind = 0;
                         br.Label = tool.Name;
                         br.ToolTip = tool.Name + "\n" + tool.Description + "\n命令：" + tool.CommandName;
                         br.Accent = GetAccent(tool.ColorKey);
@@ -157,6 +158,22 @@ namespace BoardTools.UI
                         _buttons.Add(br);
                         x += bw + gap;
                     }
+
+                    string setLabel = "⚙ 设置";
+                    float setW = EstimateButtonWidth(setLabel, false) + 4f;
+                    if (x + setW > width - padX && x > padX)
+                    {
+                        x = padX;
+                        y += btnH + gap;
+                    }
+                    ButtonRect setBr = new ButtonRect();
+                    setBr.SpecialKind = 2;
+                    setBr.Label = setLabel;
+                    setBr.ToolTip = "设置默认放平与排版参数（保留原模型、孤立当前块、间距、每行数量等）";
+                    setBr.Accent = _syncTextColor;
+                    setBr.Rect = new RectangleF(x, y, setW, btnH);
+                    _buttons.Add(setBr);
+                    x += setW + gap;
 
                     string syncLabel = "导入常用命令";
                     float sw = EstimateButtonWidth(syncLabel, false) + 6f;
@@ -166,7 +183,7 @@ namespace BoardTools.UI
                         y += btnH + gap;
                     }
                     ButtonRect syncBr = new ButtonRect();
-                    syncBr.IsSyncButton = true;
+                    syncBr.SpecialKind = 1;
                     syncBr.Label = syncLabel;
                     syncBr.ToolTip = "一键将以上 11 个工具添加到左侧「常用命令」面板（自动备份并升级旧脚本路径）";
                     syncBr.Accent = _syncTextColor;
@@ -184,7 +201,7 @@ namespace BoardTools.UI
                         ToolButtonDef tool = QuickCmdSyncHelper.AllTools[i];
                         ButtonRect br = new ButtonRect();
                         br.Tool = tool;
-                        br.IsSyncButton = false;
+                        br.SpecialKind = 0;
                         br.Label = tool.Name;
                         br.ToolTip = tool.Name + "\n" + tool.Description + "\n命令：" + tool.CommandName;
                         br.Accent = GetAccent(tool.ColorKey);
@@ -194,8 +211,17 @@ namespace BoardTools.UI
                     }
 
                     y += 6f;
+                    ButtonRect setBr = new ButtonRect();
+                    setBr.SpecialKind = 2;
+                    setBr.Label = "⚙ 设置";
+                    setBr.ToolTip = "设置默认放平与排版参数（保留原模型、孤立当前块、间距、每行数量等）";
+                    setBr.Accent = _syncTextColor;
+                    setBr.Rect = new RectangleF(padX, y, bw, 27f);
+                    _buttons.Add(setBr);
+                    y += 29f;
+
                     ButtonRect syncBr = new ButtonRect();
-                    syncBr.IsSyncButton = true;
+                    syncBr.SpecialKind = 1;
                     syncBr.Label = "↗ 导入到常用命令";
                     syncBr.ToolTip = "一键将以上 11 个工具添加到左侧「常用命令」面板（自动备份并升级旧脚本路径）";
                     syncBr.Accent = _syncTextColor;
@@ -255,7 +281,7 @@ namespace BoardTools.UI
 
                         g.DrawRectangle(borderPen, r);
 
-                        if (!br.IsSyncButton)
+                        if (br.SpecialKind == 0)
                         {
                             g.FillRectangle(br.Accent, r.X + 2f, r.Y + 4f, 3f, Math.Max(8f, r.Height - 8f));
                             float ty = r.Y + (r.Height - sample.Height) * 0.5f - 0.5f;
@@ -319,9 +345,13 @@ namespace BoardTools.UI
                 if (pressed >= 0 && pressed == upIdx && pressed < _buttons.Count)
                 {
                     ButtonRect br = _buttons[pressed];
-                    if (br.IsSyncButton)
+                    if (br.SpecialKind == 1)
                     {
                         if (SyncClicked != null) SyncClicked();
+                    }
+                    else if (br.SpecialKind == 2)
+                    {
+                        if (SettingsClicked != null) SettingsClicked();
                     }
                     else if (br.Tool != null)
                     {
@@ -357,7 +387,14 @@ namespace BoardTools.UI
             _canvas = new BoardToolsDrawable();
             _canvas.ToolClicked += OnToolClicked;
             _canvas.SyncClicked += OnSyncClicked;
+            _canvas.SettingsClicked += OnSettingsClicked;
             Content = _canvas;
+        }
+
+        private static void OnSettingsClicked()
+        {
+            BoardSettingsDialog dlg = new BoardSettingsDialog(BoardSettings.Load());
+            dlg.ShowModal(RhinoEtoApp.MainWindow);
         }
 
         private static void OnToolClicked(ToolButtonDef tool)

@@ -2,10 +2,24 @@ $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $distDir = Join-Path $projectRoot 'dist'
-$outFile = Join-Path $distDir 'BoardTools.rhp'
+$primaryOut = Join-Path $distDir 'BoardTools.rhp'
+$fallbackOut = Join-Path $distDir 'BoardTools.new.rhp'
 
 if (-not (Test-Path $distDir)) {
     New-Item -ItemType Directory -Path $distDir -Force | Out-Null
+}
+
+# Check if primary RHP is locked by a running Rhino process
+$outFile = $primaryOut
+$isLocked = $false
+if (Test-Path $primaryOut) {
+    try {
+        $fs = [System.IO.File]::Open($primaryOut, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+        $fs.Close()
+    } catch {
+        $isLocked = $true
+        $outFile = $fallbackOut
+    }
 }
 
 $installKey = Get-ItemProperty 'HKLM:\SOFTWARE\McNeel\Rhinoceros\8.0\Install' -ErrorAction Stop
@@ -55,6 +69,13 @@ if ($code -ne 0) {
     exit $code
 }
 
+if (-not $isLocked -and (Test-Path $fallbackOut)) {
+    Remove-Item $fallbackOut -Force -ErrorAction SilentlyContinue
+}
+
 $info = Get-Item $outFile
 Write-Host "BUILD SUCCEEDED: $($info.FullName) ($($info.Length) bytes)" -ForegroundColor Green
+if ($isLocked) {
+    Write-Host "LOCKED_FALLBACK: $outFile" -ForegroundColor Yellow
+}
 exit 0

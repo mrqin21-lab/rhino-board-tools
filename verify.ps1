@@ -1,7 +1,13 @@
 $ErrorActionPreference = 'Stop'
 
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$rhpPath = Join-Path $projectRoot 'dist\BoardTools.rhp'
+$rhpMain = Join-Path $projectRoot 'dist\BoardTools.rhp'
+$rhpNew = Join-Path $projectRoot 'dist\BoardTools.new.rhp'
+$rhpPath = $rhpMain
+if ((Test-Path $rhpNew) -and ((-not (Test-Path $rhpMain)) -or ((Get-Item $rhpNew).LastWriteTime -ge (Get-Item $rhpMain).LastWriteTime))) {
+    $rhpPath = $rhpNew
+}
+Write-Host "Testing assembly: $rhpPath"
 
 if (-not (Test-Path $rhpPath)) {
     throw "RHP file not found: $rhpPath"
@@ -101,6 +107,27 @@ Assert-True ([BoardTools.Core.DocHelper]::NaturalSortCompare('B-01', 'A-99') -gt
 
 # 6. QuickCmdSyncHelper metadata count
 Assert-True ([BoardTools.Core.QuickCmdSyncHelper]::AllTools.Length -eq 11) 'QuickCmdSyncHelper defines all 11 tools'
+
+# 7. Large board triangle non-collinearity regression tests (>1000mm and >10000mm!)
+Assert-True ([BoardTools.Core.FlattenEngine]::CheckTriangleNonCollinear(2000.0, 0.0, 0.0, 2000.0, 1200.0, 0.0)) '2000x1200mm board is NOT falsely flagged collinear'
+Assert-True ([BoardTools.Core.FlattenEngine]::CheckTriangleNonCollinear(10000.0, 0.0, 0.0, 5000.0, 1500.0, 0.0)) '10000x1500mm large curved board is NOT falsely flagged collinear'
+Assert-True (-not [BoardTools.Core.FlattenEngine]::CheckTriangleNonCollinear(2000.0, 0.0, 0.0, 1000.0, 0.2, 0.0)) 'Nearly collinear points are still rejected'
+
+# 8. BoardSettings JSON round-trip & defaults
+$s = New-Object BoardTools.Core.BoardSettings
+$s.CopyOriginal = $false
+$s.IsolateDuringPick = $true
+$s.AutoTopMark = $false
+$s.Gap = 125.5
+$s.PerRow = 6
+$s.AutoDirectMode = $false
+$s.ClearOldDimSize = $true
+$sJson = [BoardTools.Core.BoardSettings]::Serialize($s)
+$s2 = [BoardTools.Core.BoardSettings]::Deserialize($sJson)
+Assert-True ($s2.CopyOriginal -eq $false -and $s2.IsolateDuringPick -eq $true -and $s2.AutoTopMark -eq $false -and [Math]::Abs($s2.Gap - 125.5) -lt 1e-6 -and $s2.PerRow -eq 6 -and $s2.AutoDirectMode -eq $false -and $s2.ClearOldDimSize -eq $true) 'BoardSettings round-trip preserves all fields'
+
+$sDef = [BoardTools.Core.BoardSettings]::Deserialize('{}')
+Assert-True ($sDef.CopyOriginal -eq $true -and $sDef.IsolateDuringPick -eq $true -and $sDef.AutoTopMark -eq $true -and [Math]::Abs($sDef.Gap - 100.0) -lt 1e-6 -and $sDef.PerRow -eq 0 -and $sDef.AutoDirectMode -eq $true) 'Empty JSON defaults to CopyOriginal=true, Gap=100, AutoDirectMode=true'
 
 Write-Host ''
 Write-Host "Summary: $script:passed passed, $script:failed failed"

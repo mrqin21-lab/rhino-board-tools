@@ -18,8 +18,8 @@
 | **拆块留板缝** | `BT_SplitGap` | 统一点选 / 统一高度 / 自定义厚度；游标累加不吞板厚；精准包围盒修复弧面高度算偏；完整保留 U/C 形多块分离体；坏块 `IsValid` 原子保护不丢原物体 |
 | **一键分割** | `BT_SmartSplit` | 按 X/Y/Z 方向与数量等分（平行切割 / 垂直曲线切线），继承原图层属性并带坏块保护 |
 | **编号管理** | `BT_NameManager` | 点选编号、批量按坐标排序编号、显示编号、开关标注、清除编号；通过 `UserString` 精确绑定物件与 TextDot，防重复叠标、防清除误删 |
-| **自动放平** | `BT_FlattenAuto` | 支持「一键全自动」与「逐块点面（免 `Ctrl+Shift`）」双模式，自动按世界 `+Z` 摆正上下并带走原编号 |
-| **手动放平** | `BT_FlattenManual` | **防误捕捉五道防线**（临时孤立、表面锁死、语义三点实时预览、歪斜报警、平度体检 + 单块微调） |
+| **自动放平** | `BT_FlattenAuto` | 选完即排（自动留白排在原模型右侧空地、默认复制留底）；直接取**面积最大面**（平面/弧面大弯板通吃）拟合放平 + 自动按世界 `+Z` 摆正 |
+| **手动放平** | `BT_FlattenManual` | 选完直接点 3 点（零前置废话弹窗）：临时孤立 + 表面锁死 + 语义三点实时蓝面预览 + 歪斜报警 + 平度体检 + 单块微调 |
 | **一键旋转** | `BT_Rotate180` | 固定以**板材自身形心/中心**绕 Y 轴翻转 180°（不被边缘文字点拉偏），自动带动绑定编号和“顶”标记 |
 | **厚度编号** | `BT_SolidNumber` | 根据物件 `Name` 批量生成带孔洞立体厚度编号（独立「立体编号」图层，命令行单行参数记忆，关重绘高速执行） |
 | **编号查询** | `BT_NameQuery` | 轻量实时搜索窗（支持逗号批量查询），优先读物件 `Name` 兼容旧 `TextDot`，平滑定位不卡死，支持「图面点选反查」 |
@@ -31,12 +31,13 @@
 
 - 停靠在**顶部/底部**时自动横向流式排开，停靠在**左侧/右侧**时自动转为单列中文竖排；
 - 自动适配 Rhino 8 浅色/深色主题与系统字体（Windows `Microsoft YaHei UI` / macOS `PingFang SC`）；
+- 面板自带 **「⚙ 设置」** 按钮：统一管理保留原模型（复制放平）、临时孤立、标记「顶」字、排版间距、每行数量、自动放平方式与清除旧三围标注，永久保存（Windows `%APPDATA%\BoardTools\settings.json` / macOS `~/.config/BoardTools/settings.json`），平时干活零弹窗打扰；
 - 面板自带 **「导入到常用命令」** 按钮，可一键备份并合并到 [rhino-quick-cmd](https://github.com/mrqin21-lab/rhino-quick-cmd) 的配置中。
 
 ## 安装方法（Win & Mac 通用）
 
 1. 前往 [Releases](https://github.com/mrqin21-lab/rhino-board-tools/releases) 下载最新的安装包：
-   - **推荐（Win + Mac 通用）**：**`boardtools-1.1.0-rh8_0-any.yak`**（Rhino 官方跨平台包）
+   - **推荐（Win + Mac 通用）**：**`boardtools-1.1.1-rh8_0-any.yak`**（Rhino 官方跨平台包）
    - **备用单文件**：**`BoardTools.rhp`**（`net7.0`）
 2. **直接把文件拖进 Rhino 8 窗口**完成安装（Mac 用户若提示需要重启 Rhino，重启 Rhino 8 即可生效）。
 3. 在 Rhino 命令行输入 **`BoardTools`** 或 **`板材工具箱`** 回车，即可打开面板并拖动停靠。

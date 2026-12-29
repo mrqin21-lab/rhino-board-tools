@@ -93,6 +93,35 @@ namespace BoardTools.Core
         }
 
         /// <summary>
+        /// 纯托管共线性检测（便于脱离 Rhino 进程测试大尺寸板材三角形稳定性）
+        /// 返回 true 表示三点构成稳定平面，false 表示过近或近似共线
+        /// </summary>
+        public static bool CheckTriangleNonCollinear(
+            double dx12, double dy12, double dz12,
+            double dx13, double dy13, double dz13)
+        {
+            double xLen = Math.Sqrt(dx12 * dx12 + dy12 * dy12 + dz12 * dz12);
+            double upLen = Math.Sqrt(dx13 * dx13 + dy13 * dy13 + dz13 * dz13);
+            if (xLen < 1e-4 || upLen < 1e-4)
+            {
+                return false;
+            }
+
+            // 先把底边方向单位化为 1，再求叉积长度 / upLen = sin(theta)（避免多除一次 xLen 导致 >1m 大板材误判共线！）
+            double ux = dx12 / xLen;
+            double uy = dy12 / xLen;
+            double uz = dz12 / xLen;
+
+            double cx = uy * dz13 - uz * dy13;
+            double cy = uz * dx13 - ux * dz13;
+            double cz = ux * dy13 - uy * dx13;
+            double crossLen = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+            double sinTheta = crossLen / upLen;
+
+            return sinTheta >= 1e-3;
+        }
+
+        /// <summary>
         /// 语义三点定面：p1(底边左) -> p2(底边右，决定水平 +X) -> p3(上方/正面点，决定 +Y 朝上与 +Z 正面)
         /// </summary>
         public static bool BuildOrientedFlattenPlane(Point3d p1, Point3d p2, Point3d p3, out Plane plane, out string errorMsg)
@@ -104,7 +133,7 @@ namespace BoardTools.Core
             double xLen = xAxis.Length;
             if (xLen < 1e-4)
             {
-                errorMsg = "第 1 点和第 2 点距离过近，请重新选取底边两点。";
+                errorMsg = "第 1 点和第 2 点距离过近，请重新选取。";
                 return false;
             }
             xAxis.Unitize();
@@ -112,15 +141,15 @@ namespace BoardTools.Core
             Vector3d vUp = p3 - p1;
             if (vUp.Length < 1e-4)
             {
-                errorMsg = "第 3 点与第 1 点重合，请选取上方一点。";
+                errorMsg = "第 3 点与第 1 点重合，请重新选取。";
                 return false;
             }
 
             Vector3d normal = Vector3d.CrossProduct(xAxis, vUp);
-            double areaRatio = normal.Length / (xLen * vUp.Length);
-            if (areaRatio < 1e-3 || !normal.Unitize())
+            double sinTheta = normal.Length / vUp.Length;
+            if (sinTheta < 1e-3 || !normal.Unitize())
             {
-                errorMsg = "三点近似共线，无法构建稳定平面（可能误捕捉在同一条边上）。";
+                errorMsg = "三点几乎在同一条直线上，请重选。";
                 return false;
             }
 
@@ -184,7 +213,7 @@ namespace BoardTools.Core
         }
 
         /// <summary>
-        /// 自动寻找最适合贴地的面：优先最大平面，若全为曲面则取面积最大面拟合
+        /// 自动寻找最适合贴地的面：直接取面积最大的那张面（平面或弧面通吃，防止弯板误选窄侧边平面）
         /// </summary>
         public static bool FindBestAutoFace(Brep brep, double tol, out Plane orientedPlane)
         {
@@ -194,8 +223,6 @@ namespace BoardTools.Core
                 return false;
             }
 
-            double bestPlanarArea = -1.0;
-            Plane bestPlanar = Plane.Unset;
             double bestAnyArea = -1.0;
             BrepFace bestAnyFace = null;
 
@@ -222,28 +249,14 @@ namespace BoardTools.Core
                     bestAnyArea = area;
                     bestAnyFace = f;
                 }
-
-                Plane pl;
-                if (f.TryGetPlane(out pl, tol) && pl.IsValid && area > bestPlanarArea)
-                {
-                    if (f.OrientationIsReversed) pl.Flip();
-                    bestPlanarArea = area;
-                    bestPlanar = pl;
-                }
-            }
-
-            if (bestPlanar.IsValid)
-            {
-                orientedPlane = OrientFacePlaneForGround(bestPlanar, true);
-                return true;
             }
 
             if (bestAnyFace != null)
             {
-                Plane fitted;
-                if (ExtractPlaneFromFace(bestAnyFace, tol, out fitted))
+                Plane facePlane;
+                if (ExtractPlaneFromFace(bestAnyFace, tol, out facePlane))
                 {
-                    orientedPlane = OrientFacePlaneForGround(fitted, true);
+                    orientedPlane = OrientFacePlaneForGround(facePlane, true);
                     return true;
                 }
             }
