@@ -71,6 +71,7 @@ namespace BoardTools.Commands
         {
             GetObject go = new GetObject();
             go.SetCommandPrompt("框选要旋转的板材（支持两点摆正、底边对齐与实时预览）");
+            go.GeometryFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.Mesh | ObjectType.TextDot;
             go.SubObjectSelect = false;
             go.EnablePreSelect(true, true);
             go.GetMultiple(1, 0);
@@ -225,7 +226,20 @@ namespace BoardTools.Commands
                         PartState st = states[i];
                         Transform targetXf = Transform.Identity;
 
-                        if (shouldApply && (!previewFirstOnly || i == 0))
+                        bool hasPartStep = false;
+                        if (steps != null)
+                        {
+                            for (int si = 0; si < steps.Count; si++)
+                            {
+                                if (steps[si] != null && steps[si].TargetPartIndex == i)
+                                {
+                                    hasPartStep = true;
+                                    break;
+                                }
+                            }
+                        }
+
+                        if (shouldApply && (!previewFirstOnly || i == 0 || hasPartStep))
                         {
                             double[] t = translations[i];
                             targetXf = Transform.Translation(t[0], t[1], t[2]) * localRots[i];
@@ -414,6 +428,12 @@ namespace BoardTools.Commands
             doc.Objects.UnselectAll();
             doc.Views.Redraw();
 
+            if (dlgState.PreviewFirstOnly)
+            {
+                dlgState.PreviewFirstOnly = false;
+                RhinoApp.WriteLine("提示：已自动切换为全排实时预览，方便逐块点两角拉平。");
+            }
+
             AlignLinePreviewConduit conduit = new AlignLinePreviewConduit();
             conduit.Enabled = true;
             try
@@ -435,6 +455,7 @@ namespace BoardTools.Commands
                     // 按当前几何包围盒最近点锁定板材
                     int bestIdx = -1;
                     double bestDist = double.MaxValue;
+                    BoundingBox bestBb = BoundingBox.Empty;
                     for (int i = 0; i < states.Count; i++)
                     {
                         RhinoObject curObj = doc.Objects.FindId(states[i].PartId);
@@ -446,14 +467,27 @@ namespace BoardTools.Commands
                         {
                             bestDist = d;
                             bestIdx = i;
+                            bestBb = bb;
                         }
                     }
 
-                    if (bestIdx < 0)
+                    if (bestIdx < 0 || !bestBb.IsValid)
                     {
                         RhinoApp.WriteLine("未能匹配到已选板材，请重试。");
                         continue;
                     }
+
+                    double diag = Math.Max(bestBb.Diagonal.Length, 50.0);
+                    double maxAllowed = Math.Max(diag * 0.5, 100.0);
+                    if (bestDist > maxAllowed)
+                    {
+                        RhinoApp.WriteLine("点击位置距离已选板材过远，请点在板材底角上。");
+                        continue;
+                    }
+
+                    doc.Objects.UnselectAll();
+                    doc.Objects.Select(states[bestIdx].PartId);
+                    doc.Views.Redraw();
 
                     string partName = states[bestIdx].DisplayName;
                     conduit.HasP1 = true;
@@ -470,12 +504,14 @@ namespace BoardTools.Commands
                     };
                     GetResult r2 = gp2.Get();
                     conduit.HasCursor = false;
+                    doc.Objects.UnselectAll();
                     if (r2 == GetResult.Cancel)
                     {
                         break;
                     }
                     if (r2 != GetResult.Point)
                     {
+                        doc.Views.Redraw();
                         continue;
                     }
                     Point3d p2 = gp2.Point();
@@ -504,6 +540,7 @@ namespace BoardTools.Commands
             finally
             {
                 conduit.Enabled = false;
+                doc.Objects.UnselectAll();
                 doc.Views.Redraw();
             }
         }

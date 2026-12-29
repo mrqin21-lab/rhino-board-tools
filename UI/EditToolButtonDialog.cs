@@ -198,8 +198,8 @@ namespace BoardTools.UI
                 return;
             }
 
-            bool syncAlias = (_syncAliasCb.Checked == true) && !string.IsNullOrEmpty(alias);
-            if (syncAlias)
+            bool syncAliasChecked = (_syncAliasCb.Checked == true);
+            if (syncAliasChecked && !string.IsNullOrEmpty(alias))
             {
                 string existingMacro;
                 if (_rhinoAliases.TryGetValue(alias, out existingMacro))
@@ -224,7 +224,7 @@ namespace BoardTools.UI
 
             ResultCustomName = string.Equals(name, _tool.Name, StringComparison.Ordinal) ? "" : name;
             ResultAlias = alias;
-            ShouldSyncAlias = syncAlias;
+            ShouldSyncAlias = syncAliasChecked;
             Close(true);
         }
     }

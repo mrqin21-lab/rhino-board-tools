@@ -74,8 +74,6 @@ namespace BoardTools.Commands
             DocHelper.SetParam<double>("SolidNum_Thickness", thickVal);
 
             int layerIdx = DocHelper.EnsureLayer(doc, DocHelper.LayerSolidNumbers, System.Drawing.Color.FromArgb(0, 110, 210));
-            DimensionStyle baseStyle = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle();
-            baseStyle.TextHeight = hVal;
             double tol = doc.ModelAbsoluteTolerance;
 
             int createdCount = 0;
@@ -84,86 +82,133 @@ namespace BoardTools.Commands
             doc.Views.RedrawEnabled = false;
             try
             {
-                for (int i = 0; i < objs.Count; i++)
+                using (DimensionStyle baseStyle = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle())
                 {
-                    RhinoObject obj = objs[i];
-                    string name = obj.Attributes.Name == null ? "" : obj.Attributes.Name.Trim();
-                    if (string.IsNullOrEmpty(name))
+                    // 锁死注释比例为 1.0，避免图纸存在注释缩放比时生成异常大小立体字
+                    baseStyle.DimensionScale = 1.0;
+                    baseStyle.TextHeight = hVal;
+
+                    for (int i = 0; i < objs.Count; i++)
                     {
-                        skippedCount++;
-                        continue;
-                    }
-
-                    BoundingBox objBb = obj.Geometry.GetBoundingBox(true);
-                    if (!objBb.IsValid) continue;
-
-                    double targetX = (objBb.Min.X + objBb.Max.X) * 0.5;
-                    double targetY = objBb.Max.Y + offVal;
-                    double targetZ = (objBb.Min.Z + objBb.Max.Z) * 0.5;
-
-                    TextEntity te = TextEntity.Create(name, Plane.WorldXY, baseStyle, false, 0.0, 0.0);
-                    if (te == null) continue;
-                    te.TextHeight = hVal;
-
-                    // 优先使用 RhinoCommon 原生 CreatePolySurfaces 一步生成带孔洞实体字
-                    Brep[] solids = te.CreatePolySurfaces(baseStyle, thickVal, 1.0, 0.0);
-                    if (solids == null || solids.Length == 0)
-                    {
-                        // 回退路径：曲线 -> 平面 -> 沿 Z 挤出
-                        Curve[] crvs = te.CreateCurves(baseStyle, false, 1.0, 0.0);
-                        if (crvs == null || crvs.Length == 0) continue;
-                        Brep[] planar = Brep.CreatePlanarBreps(crvs, tol);
-                        if (planar == null || planar.Length == 0) continue;
-                        List<Brep> extList = new List<Brep>();
-                        for (int p = 0; p < planar.Length; p++)
+                        RhinoObject obj = objs[i];
+                        string name = obj.Attributes.Name == null ? "" : obj.Attributes.Name.Trim();
+                        if (string.IsNullOrEmpty(name))
                         {
-                            Curve path = new LineCurve(Point3d.Origin, new Point3d(0, 0, thickVal));
-                            if (planar[p].Faces.Count > 0)
+                            skippedCount++;
+                            continue;
+                        }
+
+                        BoundingBox objBb = obj.Geometry.GetBoundingBox(true);
+                        if (!objBb.IsValid) continue;
+
+                        double targetX = (objBb.Min.X + objBb.Max.X) * 0.5;
+                        double targetY = objBb.Max.Y + offVal;
+                        double targetZ = (objBb.Min.Z + objBb.Max.Z) * 0.5;
+
+                        Brep[] solids = null;
+                        using (TextEntity te = TextEntity.Create(name, Plane.WorldXY, baseStyle, false, 0.0, 0.0))
+                        {
+                            if (te == null) continue;
+                            te.TextHeight = hVal;
+
+                            // 优先使用 RhinoCommon 原生 CreatePolySurfaces 一步生成带孔洞实体字
+                            solids = te.CreatePolySurfaces(baseStyle, thickVal, 1.0, 0.0);
+                            if (solids == null || solids.Length == 0)
                             {
-                                Brep ex = planar[p].Faces[0].CreateExtrusion(path, true);
-                                if (ex != null) extList.Add(ex);
+                                // 回退路径：曲线 -> 平面 -> 沿 Z 挤出
+                                Curve[] crvs = te.CreateCurves(baseStyle, false, 1.0, 0.0);
+                                if (crvs == null || crvs.Length == 0) continue;
+                                Brep[] planar = Brep.CreatePlanarBreps(crvs, tol);
+                                for (int c = 0; c < crvs.Length; c++)
+                                {
+                                    if (crvs[c] != null) crvs[c].Dispose();
+                                }
+                                if (planar == null || planar.Length == 0) continue;
+                                List<Brep> extList = new List<Brep>();
+                                using (Curve path = new LineCurve(Point3d.Origin, new Point3d(0, 0, thickVal)))
+                                {
+                                    for (int p = 0; p < planar.Length; p++)
+                                    {
+                                        if (planar[p] != null && planar[p].Faces.Count > 0)
+                                        {
+                                            Brep ex = planar[p].Faces[0].CreateExtrusion(path, true);
+                                            if (ex != null) extList.Add(ex);
+                                        }
+                                        if (planar[p] != null) planar[p].Dispose();
+                                    }
+                                }
+                                solids = extList.ToArray();
                             }
                         }
-                        solids = extList.ToArray();
-                    }
 
-                    if (solids == null || solids.Length == 0) continue;
+                        if (solids == null || solids.Length == 0) continue;
 
-                    BoundingBox textBb = BoundingBox.Empty;
-                    for (int s = 0; s < solids.Length; s++)
-                    {
-                        textBb.Union(solids[s].GetBoundingBox(true));
-                    }
-                    if (!textBb.IsValid) continue;
-
-                    double textCx = (textBb.Min.X + textBb.Max.X) * 0.5;
-                    double textMinY = textBb.Min.Y;
-                    double textMinZ = textBb.Min.Z;
-                    Transform move = Transform.Translation(targetX - textCx, targetY - textMinY, targetZ - textMinZ);
-
-                    ObjectAttributes attr = new ObjectAttributes();
-                    attr.LayerIndex = layerIdx;
-                    attr.Name = "NUM_" + name;
-
-                    List<Guid> solidIds = new List<Guid>();
-                    for (int s = 0; s < solids.Length; s++)
-                    {
-                        solids[s].Transform(move);
-                        Guid gid = doc.Objects.AddBrep(solids[s], attr);
-                        if (gid != Guid.Empty)
+                        BoundingBox textBb = BoundingBox.Empty;
+                        for (int s = 0; s < solids.Length; s++)
                         {
-                            solidIds.Add(gid);
+                            if (solids[s] != null) textBb.Union(solids[s].GetBoundingBox(true));
                         }
-                    }
-
-                    if (solidIds.Count > 0)
-                    {
-                        int grpIdx = doc.Groups.Add(solidIds);
-                        if (grpIdx < 0)
+                        if (!textBb.IsValid)
                         {
-                            // 忽略成组失败
+                            for (int s = 0; s < solids.Length; s++)
+                            {
+                                if (solids[s] != null) solids[s].Dispose();
+                            }
+                            continue;
                         }
-                        createdCount++;
+
+                        // 若实测字高与目标 hVal 偏差超过 5%，仅在 X/Y 平面均匀缩放以保证厚度保持 thickVal
+                        double actualH = textBb.Max.Y - textBb.Min.Y;
+                        Transform xyScale = Transform.Identity;
+                        if (actualH > 1e-6)
+                        {
+                            double sc = hVal / actualH;
+                            if (sc > 1e-4 && sc < 1e4 && Math.Abs(sc - 1.0) > 0.05)
+                            {
+                                xyScale = Transform.Scale(new Plane(textBb.Center, Vector3d.XAxis, Vector3d.YAxis), sc, sc, 1.0);
+                                textBb = BoundingBox.Empty;
+                                for (int s = 0; s < solids.Length; s++)
+                                {
+                                    if (solids[s] != null)
+                                    {
+                                        solids[s].Transform(xyScale);
+                                        textBb.Union(solids[s].GetBoundingBox(true));
+                                    }
+                                }
+                            }
+                        }
+
+                        double textCx = (textBb.Min.X + textBb.Max.X) * 0.5;
+                        double textMinY = textBb.Min.Y;
+                        double textMinZ = textBb.Min.Z;
+                        Transform move = Transform.Translation(targetX - textCx, targetY - textMinY, targetZ - textMinZ);
+
+                        ObjectAttributes attr = new ObjectAttributes();
+                        attr.LayerIndex = layerIdx;
+                        attr.Name = "NUM_" + name;
+
+                        List<Guid> solidIds = new List<Guid>();
+                        for (int s = 0; s < solids.Length; s++)
+                        {
+                            if (solids[s] == null) continue;
+                            solids[s].Transform(move);
+                            Guid gid = doc.Objects.AddBrep(solids[s], attr);
+                            if (gid != Guid.Empty)
+                            {
+                                solidIds.Add(gid);
+                            }
+                            solids[s].Dispose();
+                        }
+
+                        if (solidIds.Count > 0)
+                        {
+                            int grpIdx = doc.Groups.Add(solidIds);
+                            if (grpIdx < 0)
+                            {
+                                // 忽略成组失败
+                            }
+                            createdCount++;
+                        }
                     }
                 }
             }

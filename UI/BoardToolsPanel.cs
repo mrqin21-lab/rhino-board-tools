@@ -928,9 +928,28 @@ namespace BoardTools.UI
                 pref.Alias = dlg.ResultAlias;
                 BoardSettings.Save(_settings);
 
-                if (dlg.ShouldSyncAlias && !string.IsNullOrWhiteSpace(dlg.ResultAlias))
+                if (dlg.ShouldSyncAlias)
                 {
-                    BoardAliasHelper.SetAlias(dlg.ResultAlias, "! _" + tool.CommandName);
+                    string oldAlias = currentAlias == null ? "" : currentAlias.Trim();
+                    string newAlias = dlg.ResultAlias == null ? "" : dlg.ResultAlias.Trim();
+                    if (!string.IsNullOrEmpty(oldAlias) && !string.Equals(oldAlias, newAlias, StringComparison.OrdinalIgnoreCase))
+                    {
+                        string oldMacro;
+                        if (BoardAliasHelper.TryGetMacro(oldAlias, out oldMacro))
+                        {
+                            string oldNorm = BoardAliasHelper.NormalizeCommandToken(oldMacro);
+                            string targetNorm = BoardAliasHelper.NormalizeCommandToken(tool.CommandName);
+                            if (string.Equals(oldNorm, targetNorm, StringComparison.OrdinalIgnoreCase))
+                            {
+                                BoardAliasHelper.DeleteAlias(oldAlias);
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(newAlias))
+                    {
+                        BoardAliasHelper.SetAlias(newAlias, "! _" + tool.CommandName);
+                    }
                 }
                 ReloadFromSettings();
             }

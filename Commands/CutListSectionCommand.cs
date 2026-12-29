@@ -103,32 +103,34 @@ namespace BoardTools.Commands
             {
                 RhinoObject obj = objs[i];
                 string nm = nameMap[obj.Id];
-                Brep brep = DocHelper.CoerceBrep(obj);
-                if (brep == null)
+                using (Brep brep = DocHelper.CoerceBrep(obj))
                 {
-                    skipped.Add(nm + "（非实体）");
-                    continue;
-                }
+                    if (brep == null)
+                    {
+                        skipped.Add(nm + "（非实体）");
+                        continue;
+                    }
 
-                Curve leftCrv;
-                Curve rightCrv;
-                string err;
-                string note;
-                if (!ExtractEndSections(brep, tol, out leftCrv, out rightCrv, out err, out note))
-                {
-                    skipped.Add(nm + "（" + err + "）");
-                    continue;
-                }
-                if (!string.IsNullOrEmpty(note))
-                {
-                    RhinoApp.WriteLine(nm + "：" + note);
-                }
+                    Curve leftCrv;
+                    Curve rightCrv;
+                    string err;
+                    string note;
+                    if (!ExtractEndSections(brep, tol, out leftCrv, out rightCrv, out err, out note))
+                    {
+                        skipped.Add(nm + "（" + err + "）");
+                        continue;
+                    }
+                    if (!string.IsNullOrEmpty(note))
+                    {
+                        RhinoApp.WriteLine(nm + "：" + note);
+                    }
 
-                SectionPair sp = new SectionPair();
-                sp.Name = nm;
-                sp.Left = leftCrv;
-                sp.Right = rightCrv;
-                blocks.Add(sp);
+                    SectionPair sp = new SectionPair();
+                    sp.Name = nm;
+                    sp.Left = leftCrv;
+                    sp.Right = rightCrv;
+                    blocks.Add(sp);
+                }
             }
 
             if (blocks.Count == 0)
@@ -218,6 +220,10 @@ namespace BoardTools.Commands
             }
             finally
             {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    if (entries[i].Outline != null) entries[i].Outline.Dispose();
+                }
                 doc.Views.RedrawEnabled = true;
                 doc.Views.Redraw();
             }
@@ -379,17 +385,19 @@ namespace BoardTools.Commands
                 BrepFace f = brep.Faces[i];
                 Plane pl;
                 if (!f.TryGetPlane(out pl, tol) || Math.Abs(pl.Normal.Z) > 0.05) continue;
-                Brep single = f.DuplicateFace(false);
-                if (single == null) continue;
-                AreaMassProperties amp = AreaMassProperties.Compute(single);
-                if (amp == null) continue;
+                using (Brep single = f.DuplicateFace(false))
+                {
+                    if (single == null) continue;
+                    AreaMassProperties amp = AreaMassProperties.Compute(single);
+                    if (amp == null) continue;
 
-                VerticalFaceInfo info = new VerticalFaceInfo();
-                info.Area = amp.Area;
-                info.Centroid = amp.Centroid;
-                info.Plane = pl;
-                info.Face = f;
-                vf.Add(info);
+                    VerticalFaceInfo info = new VerticalFaceInfo();
+                    info.Area = amp.Area;
+                    info.Centroid = amp.Centroid;
+                    info.Plane = pl;
+                    info.Face = f;
+                    vf.Add(info);
+                }
             }
 
             if (vf.Count < 2)
@@ -441,6 +449,7 @@ namespace BoardTools.Commands
                     return false;
                 }
                 Curve dup = rawCrv.DuplicateCurve();
+                rawCrv.Dispose();
                 dup.Transform(Transform.PlaneToPlane(src, Plane.WorldXY));
                 if (!dup.IsClosed) dup.MakeClosed(tol * 10.0);
                 if (!dup.IsClosed)

@@ -88,50 +88,56 @@ namespace BoardTools.Commands
                 {
                     RhinoObject origObj = refs[i].Object();
                     if (origObj == null) continue;
-                    Brep brep = DocHelper.CoerceBrep(origObj);
-                    if (brep == null) continue;
-
-                    List<Brep> pieces;
-                    string errMsg;
-                    string infoMsg;
-                    if (!SplitGeometryEngine.SplitBrepByCount(brep, axisIdx, countVal, tangentMode, tol, out pieces, out errMsg, out infoMsg))
+                    using (Brep brep = DocHelper.CoerceBrep(origObj))
                     {
-                        failedCount++;
-                        RhinoApp.WriteLine("跳过：" + errMsg);
-                        continue;
-                    }
+                        if (brep == null) continue;
 
-                    if (!string.IsNullOrEmpty(infoMsg))
-                    {
-                        RhinoApp.WriteLine(infoMsg);
-                    }
-
-                    ObjectAttributes origAttr = origObj.Attributes.Duplicate();
-                    List<Guid> addedForObj = new List<Guid>();
-                    bool ok = true;
-                    for (int p = 0; p < pieces.Count; p++)
-                    {
-                        Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
-                        if (gid == Guid.Empty)
+                        List<Brep> pieces;
+                        string errMsg;
+                        string infoMsg;
+                        if (!SplitGeometryEngine.SplitBrepByCount(brep, axisIdx, countVal, tangentMode, tol, out pieces, out errMsg, out infoMsg))
                         {
-                            ok = false;
-                            break;
+                            failedCount++;
+                            RhinoApp.WriteLine("跳过：" + errMsg);
+                            continue;
                         }
-                        addedForObj.Add(gid);
-                    }
 
-                    if (ok && addedForObj.Count > 0)
-                    {
-                        doc.Objects.Delete(origObj.Id, true);
-                        created.AddRange(addedForObj);
-                    }
-                    else
-                    {
-                        for (int a = 0; a < addedForObj.Count; a++)
+                        if (!string.IsNullOrEmpty(infoMsg))
                         {
-                            doc.Objects.Delete(addedForObj[a], true);
+                            RhinoApp.WriteLine(infoMsg);
                         }
-                        failedCount++;
+
+                        ObjectAttributes origAttr = origObj.Attributes.Duplicate();
+                        List<Guid> addedForObj = new List<Guid>();
+                        bool ok = true;
+                        for (int p = 0; p < pieces.Count; p++)
+                        {
+                            Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
+                            if (gid == Guid.Empty)
+                            {
+                                ok = false;
+                                break;
+                            }
+                            addedForObj.Add(gid);
+                        }
+                        for (int p = 0; p < pieces.Count; p++)
+                        {
+                            if (pieces[p] != null) pieces[p].Dispose();
+                        }
+
+                        if (ok && addedForObj.Count > 0)
+                        {
+                            doc.Objects.Delete(origObj.Id, true);
+                            created.AddRange(addedForObj);
+                        }
+                        else
+                        {
+                            for (int a = 0; a < addedForObj.Count; a++)
+                            {
+                                doc.Objects.Delete(addedForObj[a], true);
+                            }
+                            failedCount++;
+                        }
                     }
                 }
             }

@@ -79,8 +79,9 @@ namespace BoardTools.Commands
             if (allBb.IsValid)
             {
                 double sideGap = Math.Max(opts.Gap * 2.0, 300.0);
+                double targetY = s.FlattenRowAlignMode == 0 ? allBb.Min.Y : (s.FlattenRowAlignMode == 2 ? allBb.Max.Y : allBb.Center.Y);
                 double targetZ = s.FlattenAlignToSourceZ ? allBb.Min.Z : 0.0;
-                opts.StartOrigin = new Point3d(allBb.Max.X + sideGap, allBb.Center.Y, targetZ);
+                opts.StartOrigin = new Point3d(allBb.Max.X + sideGap, targetY, targetZ);
             }
             else
             {

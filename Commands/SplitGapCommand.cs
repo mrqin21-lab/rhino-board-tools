@@ -191,85 +191,92 @@ namespace BoardTools.Commands
                 {
                     RhinoObject origObj = selectedRefs[i].Object();
                     if (origObj == null) continue;
-                    Brep brep = DocHelper.CoerceBrep(origObj);
-                    if (brep == null) continue;
-
-                    double zMin;
-                    double zMax;
-                    if (!SplitGeometryEngine.GetAccurateZRange(brep, refPlane, out zMin, out zMax))
+                    using (Brep brep = DocHelper.CoerceBrep(origObj))
                     {
-                        skippedCount++;
-                        continue;
-                    }
-                    double totalH = zMax - zMin;
+                        if (brep == null) continue;
 
-                    List<CutPair> pairs;
-                    if (splitModeIdx == 0)
-                    {
-                        List<double> rel = new List<double>();
-                        for (int h = 0; h < pickedHeights.Count; h++)
+                        double zMin;
+                        double zMax;
+                        if (!SplitGeometryEngine.GetAccurateZRange(brep, refPlane, out zMin, out zMax))
                         {
-                            rel.Add(pickedHeights[h] - zMin);
+                            skippedCount++;
+                            continue;
                         }
-                        pairs = SplitGeometryEngine.ComputeCutPairsFromPicks(totalH, rel, gapVal);
-                    }
-                    else if (splitModeIdx == 1)
-                    {
-                        pairs = SplitGeometryEngine.ComputeCutPairs(totalH, gapVal, null, blockHVal);
-                    }
-                    else
-                    {
-                        pairs = SplitGeometryEngine.ComputeCutPairs(totalH, gapVal, customThicknesses, 0.0);
-                    }
+                        double totalH = zMax - zMin;
 
-                    if (pairs.Count == 0)
-                    {
-                        skippedCount++;
-                        RhinoApp.WriteLine("跳过：物体高度范围内没有有效分割点（ID=" + origObj.Id + "）。");
-                        continue;
-                    }
-
-                    List<Brep> pieces;
-                    string errMsg;
-                    if (!SplitGeometryEngine.SplitBrepWithGap(brep, refPlane, pairs, tol, guideCurve, out pieces, out errMsg))
-                    {
-                        skippedCount++;
-                        RhinoApp.WriteLine("跳过：" + errMsg);
-                        continue;
-                    }
-
-                    ObjectAttributes origAttr = origObj.Attributes.Duplicate();
-                    List<Guid> addedForObj = new List<Guid>();
-                    bool addOk = true;
-                    for (int p = 0; p < pieces.Count; p++)
-                    {
-                        Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
-                        if (gid == Guid.Empty)
+                        List<CutPair> pairs;
+                        if (splitModeIdx == 0)
                         {
-                            addOk = false;
-                            break;
+                            List<double> rel = new List<double>();
+                            for (int h = 0; h < pickedHeights.Count; h++)
+                            {
+                                rel.Add(pickedHeights[h] - zMin);
+                            }
+                            pairs = SplitGeometryEngine.ComputeCutPairsFromPicks(totalH, rel, gapVal);
                         }
-                        addedForObj.Add(gid);
-                    }
-
-                    if (addOk && addedForObj.Count > 0)
-                    {
-                        doc.Objects.Delete(origObj.Id, true);
-                        allCreated.AddRange(addedForObj);
-                    }
-                    else
-                    {
-                        for (int a = 0; a < addedForObj.Count; a++)
+                        else if (splitModeIdx == 1)
                         {
-                            doc.Objects.Delete(addedForObj[a], true);
+                            pairs = SplitGeometryEngine.ComputeCutPairs(totalH, gapVal, null, blockHVal);
                         }
-                        skippedCount++;
-                        RhinoApp.WriteLine("添加碎块失败，已撤销本物体改动并保留原物体。");
+                        else
+                        {
+                            pairs = SplitGeometryEngine.ComputeCutPairs(totalH, gapVal, customThicknesses, 0.0);
+                        }
+
+                        if (pairs.Count == 0)
+                        {
+                            skippedCount++;
+                            RhinoApp.WriteLine("跳过：物体高度范围内没有有效分割点（ID=" + origObj.Id + "）。");
+                            continue;
+                        }
+
+                        List<Brep> pieces;
+                        string errMsg;
+                        if (!SplitGeometryEngine.SplitBrepWithGap(brep, refPlane, pairs, tol, guideCurve, out pieces, out errMsg))
+                        {
+                            skippedCount++;
+                            RhinoApp.WriteLine("跳过：" + errMsg);
+                            continue;
+                        }
+
+                        ObjectAttributes origAttr = origObj.Attributes.Duplicate();
+                        List<Guid> addedForObj = new List<Guid>();
+                        bool addOk = true;
+                        for (int p = 0; p < pieces.Count; p++)
+                        {
+                            Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
+                            if (gid == Guid.Empty)
+                            {
+                                addOk = false;
+                                break;
+                            }
+                            addedForObj.Add(gid);
+                        }
+                        for (int p = 0; p < pieces.Count; p++)
+                        {
+                            if (pieces[p] != null) pieces[p].Dispose();
+                        }
+
+                        if (addOk && addedForObj.Count > 0)
+                        {
+                            doc.Objects.Delete(origObj.Id, true);
+                            allCreated.AddRange(addedForObj);
+                        }
+                        else
+                        {
+                            for (int a = 0; a < addedForObj.Count; a++)
+                            {
+                                doc.Objects.Delete(addedForObj[a], true);
+                            }
+                            skippedCount++;
+                            RhinoApp.WriteLine("添加碎块失败，已撤销本物体改动并保留原物体。");
+                        }
                     }
                 }
             }
             finally
             {
+                if (guideCurve != null) guideCurve.Dispose();
                 doc.Views.RedrawEnabled = true;
                 doc.Views.Redraw();
             }

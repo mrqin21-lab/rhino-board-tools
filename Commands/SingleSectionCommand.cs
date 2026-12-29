@@ -90,10 +90,20 @@ namespace BoardTools.Commands
             }
             Point3d dest = gp.Point();
 
-            Brep dupFace = face.DuplicateFace(false);
-            if (dupFace == null) return Result.Failure;
-            Curve[] edges = dupFace.DuplicateNakedEdgeCurves(true, false);
-            Curve[] joined = Curve.JoinCurves(edges, doc.ModelAbsoluteTolerance);
+            Curve[] joined;
+            using (Brep dupFace = face.DuplicateFace(false))
+            {
+                if (dupFace == null) return Result.Failure;
+                Curve[] edges = dupFace.DuplicateNakedEdgeCurves(true, false);
+                joined = Curve.JoinCurves(edges, doc.ModelAbsoluteTolerance);
+                if (edges != null)
+                {
+                    for (int e = 0; e < edges.Length; e++)
+                    {
+                        if (edges[e] != null) edges[e].Dispose();
+                    }
+                }
+            }
             if (joined == null || joined.Length == 0)
             {
                 RhinoApp.WriteLine("提取端面轮廓失败。");
@@ -109,6 +119,20 @@ namespace BoardTools.Commands
             }
             Vector3d shift = dest - bb.Min;
 
+            string fontName = System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.OSX)
+                ? "PingFang SC"
+                : "Microsoft YaHei UI";
+            try
+            {
+                if (doc.DimStyles.Current != null && doc.DimStyles.Current.Font != null && !string.IsNullOrWhiteSpace(doc.DimStyles.Current.Font.FaceName))
+                {
+                    fontName = doc.DimStyles.Current.Font.FaceName;
+                }
+            }
+            catch
+            {
+            }
+
             List<Guid> outlineIds = new List<Guid>();
             List<Guid> textIds = new List<Guid>();
 
@@ -122,6 +146,7 @@ namespace BoardTools.Commands
                     bb.Union(joined[i].GetBoundingBox(true));
                     Guid cid = doc.Objects.AddCurve(joined[i]);
                     if (cid != Guid.Empty) outlineIds.Add(cid);
+                    joined[i].Dispose();
                 }
 
                 double w = bb.Max.X - bb.Min.X;
@@ -130,20 +155,62 @@ namespace BoardTools.Commands
                 double gap = th * 0.8;
                 Point3d pos = new Point3d((bb.Min.X + bb.Max.X) * 0.5, bb.Min.Y - gap, 0.0);
 
-                DimensionStyle st = doc.DimStyles.Current != null ? doc.DimStyles.Current.Duplicate() : new DimensionStyle();
-                st.TextHeight = th;
-                TextEntity te = TextEntity.Create(label, new Plane(pos, Vector3d.XAxis, Vector3d.YAxis), st, false, 0.0, 0.0);
-                if (te != null)
+                // 使用独立 DimensionStyle 并锁死 DimensionScale=1，再按实测包围盒校准字高，避免图纸注释比例导致异常缩放
+                using (DimensionStyle st = new DimensionStyle())
                 {
-                    te.TextHeight = th;
-                    te.Justification = TextJustification.TopCenter;
-                    Curve[] textCurves = te.Explode();
-                    if (textCurves != null)
+                    st.DimensionScale = 1.0;
+                    st.TextHeight = th;
+                    try
                     {
-                        for (int t = 0; t < textCurves.Length; t++)
+                        if (!string.IsNullOrWhiteSpace(fontName))
                         {
-                            Guid tid = doc.Objects.AddCurve(textCurves[t]);
-                            if (tid != Guid.Empty) textIds.Add(tid);
+                            st.Font = new Rhino.DocObjects.Font(fontName);
+                        }
+                    }
+                    catch
+                    {
+                    }
+
+                    using (TextEntity te = TextEntity.Create(label, new Plane(pos, Vector3d.XAxis, Vector3d.YAxis), st, false, 0.0, 0.0))
+                    {
+                        if (te != null)
+                        {
+                            te.TextHeight = th;
+                            te.Justification = TextJustification.TopCenter;
+                            Curve[] textCurves = te.Explode();
+                            if (textCurves != null && textCurves.Length > 0)
+                            {
+                                BoundingBox tbb = BoundingBox.Empty;
+                                for (int t = 0; t < textCurves.Length; t++)
+                                {
+                                    if (textCurves[t] != null)
+                                    {
+                                        tbb.Union(textCurves[t].GetBoundingBox(true));
+                                    }
+                                }
+                                double actualH = tbb.IsValid ? (tbb.Max.Y - tbb.Min.Y) : 0.0;
+                                Transform scaleXf = Transform.Identity;
+                                if (actualH > 1e-6)
+                                {
+                                    double s = th / actualH;
+                                    if (s > 1e-4 && s < 1e4 && Math.Abs(s - 1.0) > 0.05)
+                                    {
+                                        Point3d anchor = new Point3d((tbb.Min.X + tbb.Max.X) * 0.5, tbb.Max.Y, 0.0);
+                                        scaleXf = Transform.Scale(anchor, s);
+                                    }
+                                }
+                                for (int t = 0; t < textCurves.Length; t++)
+                                {
+                                    if (textCurves[t] == null) continue;
+                                    if (!scaleXf.IsIdentity)
+                                    {
+                                        textCurves[t].Transform(scaleXf);
+                                    }
+                                    Guid tid = doc.Objects.AddCurve(textCurves[t]);
+                                    if (tid != Guid.Empty) textIds.Add(tid);
+                                    textCurves[t].Dispose();
+                                }
+                            }
                         }
                     }
                 }

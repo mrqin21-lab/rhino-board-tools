@@ -31,6 +31,7 @@ namespace BoardTools.UI
         public bool AlignOriginalZ { get; set; }
         public bool PreviewFirstOnly { get; set; }
         public bool HasUserAction { get; set; }
+        public bool AlignModeExplicitlySet { get; set; }
         public Point? SavedLocation { get; set; }
 
         public BatchRotateDialogState()
@@ -42,6 +43,7 @@ namespace BoardTools.UI
             AlignOriginalZ = true;
             PreviewFirstOnly = false;
             HasUserAction = false;
+            AlignModeExplicitlySet = false;
             SavedLocation = null;
         }
     }
@@ -177,6 +179,7 @@ namespace BoardTools.UI
             {
                 if (_suppressEvents || _rbBottom.Checked != true) return;
                 _state.AlignMode = RowAlignMode.Bottom;
+                _state.AlignModeExplicitlySet = true;
                 _state.HasUserAction = true;
                 TriggerPreview();
             };
@@ -188,6 +191,7 @@ namespace BoardTools.UI
             {
                 if (_suppressEvents || _rbCenter.Checked != true) return;
                 _state.AlignMode = RowAlignMode.Center;
+                _state.AlignModeExplicitlySet = true;
                 _state.HasUserAction = true;
                 TriggerPreview();
             };
@@ -199,6 +203,7 @@ namespace BoardTools.UI
             {
                 if (_suppressEvents || _rbTop.Checked != true) return;
                 _state.AlignMode = RowAlignMode.Top;
+                _state.AlignModeExplicitlySet = true;
                 _state.HasUserAction = true;
                 TriggerPreview();
             };
@@ -210,6 +215,10 @@ namespace BoardTools.UI
             _clearRefYBtn.Click += delegate
             {
                 _state.CustomAnchorY = null;
+                if (_state.Steps.Count == 0 && !_state.AlignModeExplicitlySet)
+                {
+                    _state.HasUserAction = false;
+                }
                 UpdateRefYDisplay();
                 TriggerPreview();
             };
@@ -255,6 +264,10 @@ namespace BoardTools.UI
                 if (_state.Steps.Count > 0)
                 {
                     _state.Steps.RemoveAt(_state.Steps.Count - 1);
+                    if (_state.Steps.Count == 0 && !_state.CustomAnchorY.HasValue && !_state.AlignModeExplicitlySet)
+                    {
+                        _state.HasUserAction = false;
+                    }
                     UpdateHistoryText();
                     TriggerPreview();
                 }
@@ -266,6 +279,7 @@ namespace BoardTools.UI
             {
                 _state.Steps.Clear();
                 _state.CustomAnchorY = null;
+                _state.AlignModeExplicitlySet = false;
                 _state.HasUserAction = false;
                 UpdateRefYDisplay();
                 UpdateHistoryText();
