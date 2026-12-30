@@ -31,7 +31,7 @@ namespace BoardTools.Core
         public static readonly ToolButtonDef[] AllTools = new ToolButtonDef[]
         {
             new ToolButtonDef("拆块留板缝", "BT_SplitGap", "Orange", "按高度拆块并留板缝（游标累加、弧面精准包围盒、U/C形不丢块）"),
-            new ToolButtonDef("一键分割", "BT_SmartSplit", "Orange", "按方向和数量等分实体（继承原图层、坏块保护）"),
+            new ToolButtonDef("一键分割", "BT_SmartSplit", "Orange", "沿路径线相对垂直零缝切割（固定块数/定尺寸、实时预览、自动防穿切）"),
             new ToolButtonDef("编号管理", "BT_NameManager", "Blue", "点选编号/批量排序编号/显示编号/开关标注/精准清除"),
             new ToolButtonDef("自动放平", "BT_FlattenAuto", "Green", "一键全自动或逐块点面放平（临时孤立、平度体检、单块微调）"),
             new ToolButtonDef("手动放平", "BT_FlattenManual", "Green", "防误捕捉三点放平（临时孤立、表面锁死、实时蓝面预览、歪斜报警）"),
@@ -126,15 +126,7 @@ namespace BoardTools.Core
 
                 string tmp = cfgPath + ".tmp";
                 File.WriteAllText(tmp, raw, Utf8NoBom);
-                try
-                {
-                    File.Replace(tmp, cfgPath, null, true);
-                }
-                catch
-                {
-                    File.Copy(tmp, cfgPath, true);
-                    File.Delete(tmp);
-                }
+                File.Replace(tmp, cfgPath, null, true);
 
                 message = "同步成功！新增 " + toAppend.Count + " 个板材工具命令，升级 " + upgraded + " 条旧桌面脚本。\n\n请重新打开「常用命令」面板（或重启 Rhino）查看最新列表。";
                 return cfgPath;

@@ -11,7 +11,7 @@ using Rhino.Input.Custom;
 namespace BoardTools.Commands
 {
     /// <summary>
-    /// 智能等分分割命令（修复原脚本不继承原图层与缺少坏块 IsValid 校验保护的问题）
+    /// 一键分割命令：沿路径线相对垂直切割（零刀缝、支持固定块数/固定尺寸、实时视口预览、自动防穿切）
     /// </summary>
     public class SmartSplitCommand : Command
     {
@@ -20,10 +20,307 @@ namespace BoardTools.Commands
             get { return "BT_SmartSplit"; }
         }
 
+        private static Curve PickOrBuildPathCurve(BoundingBox totalBbox, double tol, out bool cancelled)
+        {
+            cancelled = false;
+            GetObject goPath = new GetObject();
+            goPath.SetCommandPrompt("选择切割路径线（曲线或模型边缘，可多选相连边），或选择快捷方式");
+            goPath.GeometryFilter = ObjectType.Curve | ObjectType.EdgeFilter;
+            goPath.SubObjectSelect = true;
+            goPath.EnablePreSelect(false, true);
+            goPath.AcceptNothing(false);
+
+            int optTwoPts = goPath.AddOption("两点定方向");
+            int optByAxis = goPath.AddOption("按坐标轴");
+
+            while (true)
+            {
+                GetResult res = goPath.GetMultiple(1, 0);
+                if (res == GetResult.Option)
+                {
+                    CommandLineOption clo = goPath.Option();
+                    if (clo != null && clo.Index == optTwoPts)
+                    {
+                        return BuildTwoPointPath(out cancelled);
+                    }
+                    if (clo != null && clo.Index == optByAxis)
+                    {
+                        return BuildAxisPath(totalBbox, out cancelled);
+                    }
+                    continue;
+                }
+                if (res == GetResult.Object)
+                {
+                    break;
+                }
+                cancelled = true;
+                return null;
+            }
+
+            List<Curve> pickedCurves = new List<Curve>();
+            for (int i = 0; i < goPath.ObjectCount; i++)
+            {
+                ObjRef r = goPath.Object(i);
+                if (r == null) continue;
+                Curve c = r.Curve();
+                if (c != null)
+                {
+                    Curve dup = c.DuplicateCurve();
+                    if (dup != null && dup.IsValid && dup.GetLength() > tol)
+                    {
+                        pickedCurves.Add(dup);
+                    }
+                }
+            }
+
+            if (pickedCurves.Count == 0)
+            {
+                RhinoApp.WriteLine("未获取到有效的路径曲线。");
+                return null;
+            }
+
+            if (pickedCurves.Count == 1)
+            {
+                return pickedCurves[0];
+            }
+
+            double joinTol = Math.Max(tol * 2.0, 0.01);
+            Curve[] joined = Curve.JoinCurves(pickedCurves, joinTol);
+            for (int i = 0; i < pickedCurves.Count; i++)
+            {
+                pickedCurves[i].Dispose();
+            }
+
+            if (joined == null || joined.Length == 0)
+            {
+                RhinoApp.WriteLine("路径拼接失败，请重新选择相连的边或单条曲线。");
+                return null;
+            }
+
+            int bestIdx = 0;
+            double bestLen = -1.0;
+            for (int i = 0; i < joined.Length; i++)
+            {
+                double len = joined[i].GetLength();
+                if (len > bestLen)
+                {
+                    bestLen = len;
+                    bestIdx = i;
+                }
+            }
+
+            Curve bestCurve = joined[bestIdx];
+            for (int i = 0; i < joined.Length; i++)
+            {
+                if (i != bestIdx && joined[i] != null)
+                {
+                    joined[i].Dispose();
+                }
+            }
+
+            if (joined.Length > 1)
+            {
+                RhinoApp.WriteLine("提示：所选路径不完全相连，已自动采用最长一段（长度 " + bestLen.ToString("F1") + "）。");
+            }
+            return bestCurve;
+        }
+
+        private static Curve BuildTwoPointPath(out bool cancelled)
+        {
+            cancelled = false;
+            GetPoint gp1 = new GetPoint();
+            gp1.SetCommandPrompt("指定切割方向起点");
+            gp1.Get();
+            if (gp1.CommandResult() != Result.Success)
+            {
+                cancelled = true;
+                return null;
+            }
+            Point3d p1 = gp1.Point();
+
+            GetPoint gp2 = new GetPoint();
+            gp2.SetCommandPrompt("指定切割方向终点");
+            gp2.SetBasePoint(p1, true);
+            gp2.DrawLineFromPoint(p1, true);
+            gp2.Get();
+            if (gp2.CommandResult() != Result.Success)
+            {
+                cancelled = true;
+                return null;
+            }
+            Point3d p2 = gp2.Point();
+
+            if (p1.DistanceTo(p2) <= 1e-4)
+            {
+                RhinoApp.WriteLine("起点与终点距离过近，无法构造方向路径。");
+                return null;
+            }
+            return new LineCurve(p1, p2);
+        }
+
+        private static Curve BuildAxisPath(BoundingBox totalBbox, out bool cancelled)
+        {
+            cancelled = false;
+            string[] axes = new string[] { "X", "Y", "Z" };
+            int axisIdx = DocHelper.GetParam<int>("SmartSplit_AxisIdx", 0);
+            if (axisIdx < 0 || axisIdx > 2) axisIdx = 0;
+
+            GetOption go = new GetOption();
+            go.SetCommandPrompt("选择切割方向坐标轴后按回车");
+            go.AcceptNothing(true);
+            int optAxis = go.AddOptionList("方向", axes, axisIdx);
+
+            while (true)
+            {
+                GetResult res = go.Get();
+                if (res == GetResult.Option)
+                {
+                    CommandLineOption clo = go.Option();
+                    if (clo != null && clo.Index == optAxis)
+                    {
+                        axisIdx = clo.CurrentListOptionIndex;
+                    }
+                    continue;
+                }
+                if (res == GetResult.Nothing)
+                {
+                    break;
+                }
+                cancelled = true;
+                return null;
+            }
+
+            DocHelper.SetParam<int>("SmartSplit_AxisIdx", axisIdx);
+            Point3d c = totalBbox.Center;
+            if (axisIdx == 0)
+            {
+                return new LineCurve(new Point3d(totalBbox.Min.X, c.Y, c.Z), new Point3d(totalBbox.Max.X, c.Y, c.Z));
+            }
+            if (axisIdx == 1)
+            {
+                return new LineCurve(new Point3d(c.X, totalBbox.Min.Y, c.Z), new Point3d(c.X, totalBbox.Max.Y, c.Z));
+            }
+            return new LineCurve(new Point3d(c.X, c.Y, totalBbox.Min.Z), new Point3d(c.X, c.Y, totalBbox.Max.Z));
+        }
+
+        private static void UpdatePreview(
+            SmartSplitPreviewConduit conduit,
+            Curve pathCurve,
+            List<Brep> breps,
+            List<PathCutStation> stations,
+            int splitMode,
+            int remainderMode,
+            bool reverse,
+            int scopeMode,
+            double customRadius,
+            double globalDiag,
+            double tol)
+        {
+            conduit.ClearData();
+            conduit.PathCurve = pathCurve;
+
+            double arrowLen = Math.Max(Math.Min(pathCurve.GetLength() * 0.12, globalDiag * 0.18), 25.0);
+            conduit.ArrowLength = arrowLen;
+
+            // 设置起点与方向箭头：开放定尺寸反转时直接把箭头挪到终点并反向指示
+            bool showFromEnd = (splitMode == (int)SmartSplitMode.ByLength) && (remainderMode != (int)SmartSplitRemainderMode.Symmetric) && reverse && !pathCurve.IsClosed;
+            if (showFromEnd)
+            {
+                conduit.StartPoint = pathCurve.PointAtEnd;
+                Vector3d endTan = pathCurve.TangentAt(pathCurve.Domain.T1);
+                if (!endTan.IsValid || endTan.IsTiny()) endTan = Vector3d.XAxis;
+                conduit.StartDirection = -endTan;
+                conduit.StatusBadge = "起点(反转)";
+            }
+            else
+            {
+                conduit.StartPoint = pathCurve.PointAtStart;
+                Vector3d startTan = pathCurve.TangentAt(pathCurve.Domain.T0);
+                if (!startTan.IsValid || startTan.IsTiny()) startTan = Vector3d.XAxis;
+                conduit.StartDirection = (reverse && splitMode == (int)SmartSplitMode.ByLength && pathCurve.IsClosed) ? -startTan : startTan;
+                conduit.StatusBadge = "起点";
+            }
+
+            bool computeIntersections = stations.Count <= 60;
+            for (int i = 0; i < stations.Count; i++)
+            {
+                PathCutStation st = stations[i];
+                conduit.CutPoints.Add(st.Point);
+
+                if (computeIntersections)
+                {
+                    bool anyQuad = false;
+                    for (int b = 0; b < breps.Count; b++)
+                    {
+                        Curve[] interCrvs;
+                        Point3d[] quad;
+                        Brep cutter = SplitGeometryEngine.BuildCutterForBrepAtStation(
+                            breps[b],
+                            st,
+                            scopeMode,
+                            customRadius,
+                            globalDiag,
+                            tol,
+                            out interCrvs,
+                            out quad);
+                        if (cutter != null)
+                        {
+                            cutter.Dispose();
+                        }
+                        if (interCrvs != null)
+                        {
+                            for (int k = 0; k < interCrvs.Length; k++)
+                            {
+                                if (interCrvs[k] != null)
+                                {
+                                    conduit.IntersectionCurves.Add(interCrvs[k]);
+                                }
+                            }
+                        }
+                        if (quad != null)
+                        {
+                            conduit.CutPlaneQuads.Add(quad);
+                            anyQuad = true;
+                        }
+                    }
+
+                    // 若当前切站暂未相交任何物体，仍画出占位小框提示切面姿态
+                    if (!anyQuad)
+                    {
+                        double previewR = Math.Max(globalDiag * 0.12, 30.0);
+                        Plane pl = st.CutPlane;
+                        conduit.CutPlaneQuads.Add(new Point3d[]
+                        {
+                            pl.PointAt(-previewR, -previewR),
+                            pl.PointAt(previewR, -previewR),
+                            pl.PointAt(previewR, previewR),
+                            pl.PointAt(-previewR, previewR)
+                        });
+                    }
+                }
+                else
+                {
+                    // 刀数过多（>60）时仅绘制轻量刀片框，避免预览卡顿
+                    double previewR = (scopeMode == (int)SmartSplitScopeMode.CustomRadius)
+                        ? Math.Max(customRadius, tol * 10.0)
+                        : Math.Max(globalDiag * 0.18, 40.0);
+                    Plane pl = st.CutPlane;
+                    conduit.CutPlaneQuads.Add(new Point3d[]
+                    {
+                        pl.PointAt(-previewR, -previewR),
+                        pl.PointAt(previewR, -previewR),
+                        pl.PointAt(previewR, previewR),
+                        pl.PointAt(-previewR, previewR)
+                    });
+                }
+            }
+        }
+
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {
+            // 第一步：选择待分割实体或曲面
             GetObject go = new GetObject();
-            go.SetCommandPrompt("选择要等分分割的实体或曲面（可多选）");
+            go.SetCommandPrompt("选择要分割的实体或曲面（可多选）");
             go.GeometryFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion;
             go.SubObjectSelect = false;
             go.EnablePreSelect(true, true);
@@ -34,77 +331,240 @@ namespace BoardTools.Commands
             }
 
             List<ObjRef> refs = new List<ObjRef>();
+            List<RhinoObject> origObjs = new List<RhinoObject>();
+            List<Brep> sourceBreps = new List<Brep>();
+            BoundingBox totalBbox = BoundingBox.Empty;
+
             for (int i = 0; i < go.ObjectCount; i++)
             {
-                refs.Add(go.Object(i));
+                ObjRef r = go.Object(i);
+                RhinoObject obj = r.Object();
+                if (obj == null) continue;
+                Brep b = DocHelper.CoerceBrep(obj);
+                if (b == null) continue;
+                refs.Add(r);
+                origObjs.Add(obj);
+                sourceBreps.Add(b);
+                totalBbox.Union(b.GetBoundingBox(true));
             }
 
-            string[] axes = new string[] { "X", "Y", "Z" };
-            string[] modes = new string[] { "平行切割", "垂直切线" };
-
-            int axisIdx = DocHelper.GetParam<int>("SmartSplit_AxisIdx", 0);
-            int modeIdx = DocHelper.GetParam<int>("SmartSplit_ModeIdx", 0);
-            int countVal = DocHelper.GetParam<int>("SmartSplit_Count", 4);
-
-            OptionInteger optCount = new OptionInteger(countVal, 2, 200);
-            GetOption opt = new GetOption();
-            opt.SetCommandPrompt("设置等分参数后按回车执行");
-            opt.AcceptNothing(true);
-            int optAxis = opt.AddOptionList("方向", axes, axisIdx);
-            opt.AddOptionInteger("数量", ref optCount, "等分块数");
-            int optMode = opt.AddOptionList("切割方式", modes, modeIdx);
-
-            while (true)
+            if (sourceBreps.Count == 0 || !totalBbox.IsValid)
             {
-                GetResult res = opt.Get();
-                if (res == GetResult.Option)
-                {
-                    CommandLineOption clo = opt.Option();
-                    if (clo.Index == optAxis) axisIdx = clo.CurrentListOptionIndex;
-                    else if (clo.Index == optMode) modeIdx = clo.CurrentListOptionIndex;
-                    continue;
-                }
-                if (res == GetResult.Nothing)
-                {
-                    break;
-                }
+                RhinoApp.WriteLine("未选中有效的实体或曲面。");
                 return Result.Cancel;
             }
 
-            countVal = optCount.CurrentValue;
-            DocHelper.SetParam<int>("SmartSplit_AxisIdx", axisIdx);
-            DocHelper.SetParam<int>("SmartSplit_ModeIdx", modeIdx);
-            DocHelper.SetParam<int>("SmartSplit_Count", countVal);
-
-            bool tangentMode = (modeIdx == 1);
             double tol = doc.ModelAbsoluteTolerance;
-            List<Guid> created = new List<Guid>();
-            int failedCount = 0;
+            double globalDiag = Math.Max(totalBbox.Diagonal.Length, 100.0);
+            Curve pathCurve = null;
 
-            doc.Views.RedrawEnabled = false;
             try
             {
-                for (int i = 0; i < refs.Count; i++)
+                // 取消选中高亮，避免遮挡第二步点选模型边缘
+                doc.Objects.UnselectAll();
+                doc.Views.Redraw();
+
+                // 第二步：选择路径线（曲线 / 边缘 / 两点 / 坐标轴）
+                bool pathCancelled;
+                pathCurve = PickOrBuildPathCurve(totalBbox, tol, out pathCancelled);
+                if (pathCurve == null)
                 {
-                    RhinoObject origObj = refs[i].Object();
-                    if (origObj == null) continue;
-                    using (Brep brep = DocHelper.CoerceBrep(origObj))
+                    return pathCancelled ? Result.Cancel : Result.Failure;
+                }
+
+                // 第三步：读取记忆参数并进入实时预览调参循环
+                int splitMode = DocHelper.GetParam<int>("SmartSplit_SplitMode", 0);
+                int countVal = DocHelper.GetParam<int>("SmartSplit_Count", 4);
+                double stepLength = DocHelper.GetParam<double>("SmartSplit_StepLength", 600.0);
+                int remainderMode = DocHelper.GetParam<int>("SmartSplit_RemainderMode", 0);
+                bool reverse = DocHelper.GetParam<bool>("SmartSplit_Reverse", false);
+                int orientMode = DocHelper.GetParam<int>("SmartSplit_OrientMode", 0);
+                int scopeMode = DocHelper.GetParam<int>("SmartSplit_ScopeMode", 0);
+                double savedRadius = DocHelper.GetParam<double>("SmartSplit_CustomRadius", 0.0);
+                double customRadius = savedRadius > 1.0 ? savedRadius : Math.Max(Math.Round(globalDiag * 0.25, 0), 50.0);
+
+                if (countVal < 2) countVal = 2;
+                if (stepLength <= 0.1) stepLength = 600.0;
+
+                string[] modeNames = new string[] { "等分数", "定尺寸" };
+                string[] remNames = new string[] { "留尾块", "并入末块", "两端对称" };
+                string[] orientNames = new string[] { "3D垂直", "竖直切割", "平行切割" };
+                string[] scopeNames = new string[] { "自动防穿切", "贯通全实体", "局部半径" };
+
+                Plane activeCPlane = doc.Views.ActiveView != null ? doc.Views.ActiveView.ActiveViewport.ConstructionPlane() : Plane.WorldXY;
+                double totalPathLen = pathCurve.GetLength();
+                bool pathClosed = pathCurve.IsClosed;
+
+                SmartSplitPreviewConduit conduit = new SmartSplitPreviewConduit();
+                conduit.Enabled = true;
+                List<PathCutStation> stations = new List<PathCutStation>();
+
+                try
+                {
+                    while (true)
                     {
-                        if (brep == null) continue;
+                        string warnMsg;
+                        stations = SplitGeometryEngine.BuildPathCutStations(
+                            pathCurve,
+                            splitMode,
+                            countVal,
+                            stepLength,
+                            remainderMode,
+                            reverse,
+                            orientMode,
+                            activeCPlane,
+                            out warnMsg);
+
+                        UpdatePreview(
+                            conduit,
+                            pathCurve,
+                            sourceBreps,
+                            stations,
+                            splitMode,
+                            remainderMode,
+                            reverse,
+                            scopeMode,
+                            customRadius,
+                            globalDiag,
+                            tol);
+                        doc.Views.Redraw();
+
+                        if (!string.IsNullOrEmpty(warnMsg))
+                        {
+                            RhinoApp.WriteLine("提示：" + warnMsg);
+                        }
+                        else
+                        {
+                            int expectedPieces = pathClosed ? stations.Count : (stations.Count + 1);
+                            string extra = splitMode == (int)SmartSplitMode.ByCount
+                                ? ("均长约 " + (totalPathLen / countVal).ToString("F1"))
+                                : ("定距 " + stepLength.ToString("F1") + " / " + remNames[remainderMode]);
+                            string perfTip = stations.Count > 60 ? "（刀数>60，预览已简化为刀框）" : "";
+                            RhinoApp.WriteLine(
+                                "预览：路径总长 " + totalPathLen.ToString("F1") + (pathClosed ? "(闭合)" : "") +
+                                " | " + stations.Count + " 刀 → 约 " + expectedPieces + " 块 | " + extra + perfTip);
+                        }
+
+                        GetOption opt = new GetOption();
+                        opt.SetCommandPrompt("确认红色切线预览无误后按回车执行切割");
+                        opt.AcceptNothing(true);
+
+                        int idxMode = opt.AddOptionList("模式", modeNames, splitMode);
+                        OptionInteger optCount = new OptionInteger(countVal, 2, 200);
+                        OptionDouble optLen = new OptionDouble(stepLength, 0.1, 1e7);
+                        OptionDouble optRadius = new OptionDouble(customRadius, 1.0, 1e7);
+                        int idxCount = -1;
+                        int idxLen = -1;
+                        int idxRem = -1;
+                        int idxReverse = -1;
+                        int idxRadius = -1;
+
+                        if (splitMode == (int)SmartSplitMode.ByCount)
+                        {
+                            idxCount = opt.AddOptionInteger("块数", ref optCount, "按路径真实弧长均分块数");
+                        }
+                        else
+                        {
+                            idxLen = opt.AddOptionDouble("尺寸", ref optLen, "按路径真实弧长定距尺寸");
+                            idxRem = opt.AddOptionList("余料", remNames, remainderMode);
+                            idxReverse = opt.AddOption("反转方向");
+                        }
+
+                        int idxOrient = opt.AddOptionList("垂直方式", orientNames, orientMode);
+                        int idxScope = opt.AddOptionList("范围", scopeNames, scopeMode);
+                        if (scopeMode == (int)SmartSplitScopeMode.CustomRadius)
+                        {
+                            idxRadius = opt.AddOptionDouble("半径", ref optRadius, "局部刀片半径");
+                        }
+
+                        GetResult res = opt.Get();
+                        if (res == GetResult.Option)
+                        {
+                            CommandLineOption clo = opt.Option();
+                            if (clo == null) continue;
+                            if (clo.Index == idxMode)
+                            {
+                                splitMode = clo.CurrentListOptionIndex;
+                            }
+                            else if (clo.Index == idxCount)
+                            {
+                                countVal = optCount.CurrentValue;
+                            }
+                            else if (clo.Index == idxLen)
+                            {
+                                stepLength = optLen.CurrentValue;
+                            }
+                            else if (clo.Index == idxRem)
+                            {
+                                remainderMode = clo.CurrentListOptionIndex;
+                            }
+                            else if (clo.Index == idxReverse)
+                            {
+                                reverse = !reverse;
+                            }
+                            else if (clo.Index == idxOrient)
+                            {
+                                orientMode = clo.CurrentListOptionIndex;
+                            }
+                            else if (clo.Index == idxScope)
+                            {
+                                scopeMode = clo.CurrentListOptionIndex;
+                            }
+                            else if (clo.Index == idxRadius)
+                            {
+                                customRadius = optRadius.CurrentValue;
+                            }
+                            continue;
+                        }
+                        if (res == GetResult.Nothing)
+                        {
+                            break;
+                        }
+                        return Result.Cancel;
+                    }
+                }
+                finally
+                {
+                    conduit.Enabled = false;
+                    conduit.ClearData();
+                    doc.Views.Redraw();
+                }
+
+                // 保存本次参数供下次记忆
+                DocHelper.SetParam<int>("SmartSplit_SplitMode", splitMode);
+                DocHelper.SetParam<int>("SmartSplit_Count", countVal);
+                DocHelper.SetParam<double>("SmartSplit_StepLength", stepLength);
+                DocHelper.SetParam<int>("SmartSplit_RemainderMode", remainderMode);
+                DocHelper.SetParam<bool>("SmartSplit_Reverse", reverse);
+                DocHelper.SetParam<int>("SmartSplit_OrientMode", orientMode);
+                DocHelper.SetParam<int>("SmartSplit_ScopeMode", scopeMode);
+                DocHelper.SetParam<double>("SmartSplit_CustomRadius", customRadius);
+
+                if (stations.Count == 0)
+                {
+                    RhinoApp.WriteLine("当前参数下没有可执行的切位，已取消。");
+                    return Result.Cancel;
+                }
+
+                // 第四步：执行切割并提交结果（保留原图层与属性，绝不删除参考路径线）
+                List<Guid> created = new List<Guid>();
+                int failedCount = 0;
+
+                doc.Views.RedrawEnabled = false;
+                try
+                {
+                    for (int i = 0; i < sourceBreps.Count; i++)
+                    {
+                        RhinoObject origObj = origObjs[i];
+                        Brep brep = sourceBreps[i];
 
                         List<Brep> pieces;
                         string errMsg;
-                        string infoMsg;
-                        if (!SplitGeometryEngine.SplitBrepByCount(brep, axisIdx, countVal, tangentMode, tol, out pieces, out errMsg, out infoMsg))
+                        if (!SplitGeometryEngine.SplitBrepByPath(brep, stations, scopeMode, customRadius, globalDiag, tol, out pieces, out errMsg))
                         {
                             failedCount++;
                             RhinoApp.WriteLine("跳过：" + errMsg);
                             continue;
-                        }
-
-                        if (!string.IsNullOrEmpty(infoMsg))
-                        {
-                            RhinoApp.WriteLine(infoMsg);
                         }
 
                         ObjectAttributes origAttr = origObj.Attributes.Duplicate();
@@ -140,22 +600,38 @@ namespace BoardTools.Commands
                         }
                     }
                 }
+                finally
+                {
+                    doc.Views.RedrawEnabled = true;
+                    doc.Views.Redraw();
+                }
+
+                if (created.Count > 0)
+                {
+                    doc.Objects.UnselectAll();
+                    doc.Objects.Select(created);
+                    doc.Views.Redraw();
+                }
+
+                RhinoApp.WriteLine(
+                    "一键分割完成：共生成 " + created.Count + " 块（已保留原图层与参考路径线）" +
+                    (failedCount > 0 ? ("，跳过 " + failedCount + " 个物件") : "") + "。");
+                return Result.Success;
             }
             finally
             {
-                doc.Views.RedrawEnabled = true;
-                doc.Views.Redraw();
+                if (pathCurve != null)
+                {
+                    pathCurve.Dispose();
+                }
+                for (int i = 0; i < sourceBreps.Count; i++)
+                {
+                    if (sourceBreps[i] != null)
+                    {
+                        sourceBreps[i].Dispose();
+                    }
+                }
             }
-
-            if (created.Count > 0)
-            {
-                doc.Objects.UnselectAll();
-                doc.Objects.Select(created);
-                doc.Views.Redraw();
-            }
-
-            RhinoApp.WriteLine("一键分割完成：共生成 " + created.Count + " 块（已保留原图层）" + (failedCount > 0 ? ("，跳过 " + failedCount + " 个物件") : "") + "。");
-            return Result.Success;
         }
     }
 }

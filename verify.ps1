@@ -260,6 +260,57 @@ $t0MaxY = $alignOrig[0].MaxY + $offTop[0][1]
 $t1MaxY = $alignOrig[1].MaxY + $offTop[1][1]
 Assert-True ([Math]::Abs($t0MaxY - 400.0) -lt 1e-6 -and [Math]::Abs($t1MaxY - 400.0) -lt 1e-6) 'Top align levels row0 tops to first board top (Y=400)'
 
+# 17. SmartSplit path-based cut distance & reflection tests (pure math, no rhcommon_c.dll)
+$sgeType = $asm.GetType('BoardTools.Core.SplitGeometryEngine')
+$conduitSplitType = $asm.GetType('BoardTools.Core.SmartSplitPreviewConduit')
+Assert-True ($conduitSplitType -ne $null -and $conduitSplitType.BaseType.FullName -eq 'Rhino.Display.DisplayConduit') 'SmartSplitPreviewConduit inherits DisplayConduit'
+Assert-True ($sgeType.GetMethod('SplitBrepByPath') -ne $null -and $sgeType.GetMethod('BuildPathCutStations') -ne $null -and $sgeType.GetMethod('BuildCutterForBrepAtStation') -ne $null) 'SplitGeometryEngine exposes path-based split methods'
+
+# Open by count (4 pieces -> 3 cuts at 250, 500, 750)
+$dOpenCnt = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(1000.0, $false, 0, 4, 0.0, 0, $false)
+Assert-True ($dOpenCnt.Count -eq 3 -and [Math]::Abs($dOpenCnt[0] - 250.0) -lt 1e-6 -and [Math]::Abs($dOpenCnt[2] - 750.0) -lt 1e-6) 'Open ByCount 1000/4 -> 250, 500, 750'
+
+# Closed by count (4 pieces -> 4 cuts at 0, 250, 500, 750)
+$dClosedCnt = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(1000.0, $true, 0, 4, 0.0, 0, $false)
+Assert-True ($dClosedCnt.Count -eq 4 -and [Math]::Abs($dClosedCnt[0] - 0.0) -lt 1e-6 -and [Math]::Abs($dClosedCnt[3] - 750.0) -lt 1e-6) 'Closed ByCount 1000/4 -> 0, 250, 500, 750'
+
+# Open by length: KeepTail (2600/600 -> 600,1200,1800,2400)
+$dTail = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $false, 1, 0, 600.0, 0, $false)
+Assert-True ($dTail.Count -eq 4 -and [Math]::Abs($dTail[0] - 600.0) -lt 1e-6 -and [Math]::Abs($dTail[3] - 2400.0) -lt 1e-6) 'KeepTail 2600/600 -> 600, 1200, 1800, 2400'
+
+# Open by length: KeepTail reversed (2600/600 -> 200,800,1400,2000)
+$dTailRev = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $false, 1, 0, 600.0, 0, $true)
+Assert-True ($dTailRev.Count -eq 4 -and [Math]::Abs($dTailRev[0] - 200.0) -lt 1e-6 -and [Math]::Abs($dTailRev[3] - 2000.0) -lt 1e-6) 'KeepTail reversed 2600/600 -> 200, 800, 1400, 2000'
+
+# Open by length: MergeLast (2600/600 -> 600,1200,1800) & insufficient (<2*step)
+$dMerge = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $false, 1, 0, 600.0, 1, $false)
+Assert-True ($dMerge.Count -eq 3 -and [Math]::Abs($dMerge[2] - 1800.0) -lt 1e-6) 'MergeLast 2600/600 -> 600, 1200, 1800'
+$dMergeShort = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(1000.0, $false, 1, 0, 600.0, 1, $false)
+Assert-True ($dMergeShort.Count -eq 0) 'MergeLast 1000/600 (<2*step) -> 0 cuts'
+
+# Open by length: Symmetric
+# 2600/600 -> rem=200, halfRem=100 < 150 -> absorb 1 full block -> 400, 1000, 1600, 2200
+$dSym2600 = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $false, 1, 0, 600.0, 2, $false)
+Assert-True ($dSym2600.Count -eq 4 -and [Math]::Abs($dSym2600[0] - 400.0) -lt 1e-6 -and [Math]::Abs($dSym2600[3] - 2200.0) -lt 1e-6) 'Symmetric 2600/600 avoids slivers -> 400, 1000, 1600, 2200'
+
+# 2800/600 -> rem=400, halfRem=200 >= 150 -> 200, 800, 1400, 2000, 2600
+$dSym2800 = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2800.0, $false, 1, 0, 600.0, 2, $false)
+Assert-True ($dSym2800.Count -eq 5 -and [Math]::Abs($dSym2800[0] - 200.0) -lt 1e-6 -and [Math]::Abs($dSym2800[4] - 2600.0) -lt 1e-6) 'Symmetric 2800/600 -> 200, 800, 1400, 2000, 2600'
+
+# 2400/600 exact -> 600, 1200, 1800
+$dSym2400 = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2400.0, $false, 1, 0, 600.0, 2, $false)
+Assert-True ($dSym2400.Count -eq 3 -and [Math]::Abs($dSym2400[0] - 600.0) -lt 1e-6 -and [Math]::Abs($dSym2400[2] - 1800.0) -lt 1e-6) 'Symmetric 2400/600 exact -> 600, 1200, 1800'
+
+# 700/600 (fullCount=1, halfRem=50 < 150) -> single centered cut at 350
+$dSym700 = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(700.0, $false, 1, 0, 600.0, 2, $false)
+Assert-True ($dSym700.Count -eq 1 -and [Math]::Abs($dSym700[0] - 350.0) -lt 1e-6) 'Symmetric 700/600 fallback -> single cut at 350'
+
+# Closed by length: KeepTail (2600/600 -> 0, 600, 1200, 1800, 2400) & reversed (0, 200, 800, 1400, 2000)
+$dClosedLen = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $true, 1, 0, 600.0, 0, $false)
+Assert-True ($dClosedLen.Count -eq 5 -and [Math]::Abs($dClosedLen[0] - 0.0) -lt 1e-6 -and [Math]::Abs($dClosedLen[4] - 2400.0) -lt 1e-6) 'Closed KeepTail 2600/600 -> 0, 600, 1200, 1800, 2400'
+$dClosedRev = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $true, 1, 0, 600.0, 0, $true)
+Assert-True ($dClosedRev.Count -eq 5 -and [Math]::Abs($dClosedRev[0] - 0.0) -lt 1e-6 -and [Math]::Abs($dClosedRev[1] - 200.0) -lt 1e-6 -and [Math]::Abs($dClosedRev[4] - 2000.0) -lt 1e-6) 'Closed KeepTail reversed 2600/600 -> 0, 200, 800, 1400, 2000'
+
 Write-Host ''
 Write-Host "Summary: $script:passed passed, $script:failed failed"
 if ($script:failed -gt 0) {
