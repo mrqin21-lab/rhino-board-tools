@@ -32,6 +32,8 @@ namespace BoardTools.Core
         {
             new ToolButtonDef("拆块留板缝", "BT_SplitGap", "Orange", "按高度拆块并留板缝（游标累加、弧面精准包围盒、U/C形不丢块）"),
             new ToolButtonDef("一键分割", "BT_SmartSplit", "Orange", "沿路径线相对垂直零缝切割（固定块数/定尺寸、实时预览、自动防穿切）"),
+            new ToolButtonDef("模型修复", "BT_ModelRepair", "Red", "草图/脏网格一键洗白修复、合并共面、破口标红体检与 Rhino 8 重包救场"),
+            new ToolButtonDef("强力封口", "BT_ForceCap", "Red", "实体/网格高精度平面三角化封洞，支持单层浮雕选背板或输厚度一键封底成实体"),
             new ToolButtonDef("编号管理", "BT_NameManager", "Blue", "点选编号/批量排序编号/显示编号/开关标注/精准清除"),
             new ToolButtonDef("自动放平", "BT_FlattenAuto", "Green", "一键全自动或逐块点面放平（临时孤立、平度体检、单块微调）"),
             new ToolButtonDef("手动放平", "BT_FlattenManual", "Green", "防误捕捉三点放平（临时孤立、表面锁死、实时蓝面预览、歪斜报警）"),

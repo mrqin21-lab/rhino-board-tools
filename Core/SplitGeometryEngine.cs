@@ -442,6 +442,22 @@ namespace BoardTools.Core
             {
                 Brep capped = kept[i].CapPlanarHoles(tol);
                 Brep finalPiece = capped != null ? capped : kept[i];
+                if (!finalPiece.IsSolid)
+                {
+                    Brep forceCapped;
+                    string dummyInfo;
+                    if (ModelRepairEngine.ForceCapBrep(finalPiece, tol, false, out forceCapped, out dummyInfo) && forceCapped != null)
+                    {
+                        if (forceCapped.IsSolid)
+                        {
+                            finalPiece = forceCapped;
+                        }
+                        else
+                        {
+                            forceCapped.Dispose();
+                        }
+                    }
+                }
                 if (!finalPiece.IsValid)
                 {
                     invalidIndices.Add(i + 1);
@@ -1535,6 +1551,23 @@ namespace BoardTools.Core
                                     {
                                         frag.Dispose();
                                         frag = capped;
+                                    }
+                                    if (!frag.IsSolid)
+                                    {
+                                        Brep forceCapped;
+                                        string dummyInfo;
+                                        if (ModelRepairEngine.ForceCapBrep(frag, safeTol, false, out forceCapped, out dummyInfo) && forceCapped != null)
+                                        {
+                                            if (forceCapped.IsSolid)
+                                            {
+                                                frag.Dispose();
+                                                frag = forceCapped;
+                                            }
+                                            else
+                                            {
+                                                forceCapped.Dispose();
+                                            }
+                                        }
                                     }
                                 }
                                 next.Add(frag);

@@ -23,6 +23,8 @@ namespace BoardTools.Core
         public const string LayerDimSize = "尺寸标注";
         public const string LayerCut = "CUT";
         public const string LayerText = "TEXT";
+        public const string LayerDefectEdges = "模型破口检查";
+        public const string LayerGarbageFaces = "问题废面";
 
         private static readonly Dictionary<string, object> _params = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 

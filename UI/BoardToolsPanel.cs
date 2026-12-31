@@ -164,6 +164,7 @@ namespace BoardTools.UI
                 if (key == "Green") return Color.FromArgb(82, 174, 118);
                 if (key == "Teal") return Color.FromArgb(66, 172, 174);
                 if (key == "Purple") return Color.FromArgb(152, 122, 212);
+                if (key == "Red") return Color.FromArgb(220, 92, 86);
                 return Color.FromArgb(120, 130, 145);
             }
 

@@ -11,7 +11,7 @@ using Rhino.Input.Custom;
 namespace BoardTools.Commands
 {
     /// <summary>
-    /// 一键分割命令：沿路径线相对垂直切割（零刀缝、支持固定块数/固定尺寸、实时视口预览、自动防穿切）
+    /// 一键分割命令：沿路径线相对垂直切割（零刀缝、Brep/Mesh 通吃、支持固定块数/定尺寸、线框抠切、实时视口预览、自动防穿切）
     /// </summary>
     public class SmartSplitCommand : Command
     {
@@ -20,8 +20,54 @@ namespace BoardTools.Commands
             get { return "BT_SmartSplit"; }
         }
 
-        private static Curve PickOrBuildPathCurve(BoundingBox totalBbox, double tol, out bool cancelled)
+        private sealed class SplitTarget
         {
+            public RhinoObject OrigObj;
+            public Brep Brep;
+            public Mesh Mesh;
+        }
+
+        private static Curve PickClosedLoopCurve(out bool cancelled)
+        {
+            cancelled = false;
+            GetObject goLoop = new GetObject();
+            goLoop.SetCommandPrompt("选择用于贯穿抠切的闭合曲线（如矩形/多边形）");
+            goLoop.GeometryFilter = ObjectType.Curve;
+            goLoop.SubObjectSelect = false;
+            goLoop.EnablePreSelect(false, true);
+            goLoop.Get();
+            if (goLoop.CommandResult() != Result.Success)
+            {
+                cancelled = true;
+                return null;
+            }
+            Curve c = goLoop.Object(0).Curve();
+            if (c == null)
+            {
+                RhinoApp.WriteLine("未能获取有效曲线。");
+                return null;
+            }
+            Curve dup = c.DuplicateCurve();
+            if (!dup.IsClosed)
+            {
+                dup.MakeClosed(Math.Max(dup.GetLength() * 0.01, 1.0));
+            }
+            if (!dup.IsClosed)
+            {
+                dup.Dispose();
+                RhinoApp.WriteLine("所选曲线不是闭合线框，请重新选择闭合曲线。");
+                return null;
+            }
+            return dup;
+        }
+
+        private static Curve PickOrBuildPathCurve(
+            BoundingBox totalBbox,
+            double tol,
+            out bool isLoopCutout,
+            out bool cancelled)
+        {
+            isLoopCutout = false;
             cancelled = false;
             GetObject goPath = new GetObject();
             goPath.SetCommandPrompt("选择切割路径线（曲线或模型边缘，可多选相连边），或选择快捷方式");
@@ -32,6 +78,7 @@ namespace BoardTools.Commands
 
             int optTwoPts = goPath.AddOption("两点定方向");
             int optByAxis = goPath.AddOption("按坐标轴");
+            int optLoop = goPath.AddOption("线框抠切");
 
             while (true)
             {
@@ -46,6 +93,11 @@ namespace BoardTools.Commands
                     if (clo != null && clo.Index == optByAxis)
                     {
                         return BuildAxisPath(totalBbox, out cancelled);
+                    }
+                    if (clo != null && clo.Index == optLoop)
+                    {
+                        isLoopCutout = true;
+                        return PickClosedLoopCurve(out cancelled);
                     }
                     continue;
                 }
@@ -206,23 +258,25 @@ namespace BoardTools.Commands
         private static void UpdatePreview(
             SmartSplitPreviewConduit conduit,
             Curve pathCurve,
-            List<Brep> breps,
+            List<SplitTarget> targets,
             List<PathCutStation> stations,
+            int totalMeshFaces,
             int splitMode,
             int remainderMode,
             bool reverse,
             int scopeMode,
             double customRadius,
             double globalDiag,
-            double tol)
+            double tol,
+            out bool usedLightMeshPreview)
         {
+            usedLightMeshPreview = false;
             conduit.ClearData();
             conduit.PathCurve = pathCurve;
 
             double arrowLen = Math.Max(Math.Min(pathCurve.GetLength() * 0.12, globalDiag * 0.18), 25.0);
             conduit.ArrowLength = arrowLen;
 
-            // 设置起点与方向箭头：开放定尺寸反转时直接把箭头挪到终点并反向指示
             bool showFromEnd = (splitMode == (int)SmartSplitMode.ByLength) && (remainderMode != (int)SmartSplitRemainderMode.Symmetric) && reverse && !pathCurve.IsClosed;
             if (showFromEnd)
             {
@@ -241,39 +295,56 @@ namespace BoardTools.Commands
                 conduit.StatusBadge = "起点";
             }
 
-            bool computeIntersections = stations.Count <= 60;
+            bool computeBrepIntersections = stations.Count <= 60;
+            bool computeMeshIntersections = (totalMeshFaces <= 100000) && (stations.Count <= 25);
+            if (totalMeshFaces > 0 && !computeMeshIntersections)
+            {
+                usedLightMeshPreview = true;
+            }
+
             for (int i = 0; i < stations.Count; i++)
             {
                 PathCutStation st = stations[i];
                 conduit.CutPoints.Add(st.Point);
+                bool anyQuad = false;
 
-                if (computeIntersections)
+                for (int t = 0; t < targets.Count; t++)
                 {
-                    bool anyQuad = false;
-                    for (int b = 0; b < breps.Count; b++)
+                    SplitTarget tgt = targets[t];
+                    if (tgt.Brep != null && computeBrepIntersections)
                     {
                         Curve[] interCrvs;
                         Point3d[] quad;
                         Brep cutter = SplitGeometryEngine.BuildCutterForBrepAtStation(
-                            breps[b],
-                            st,
-                            scopeMode,
-                            customRadius,
-                            globalDiag,
-                            tol,
-                            out interCrvs,
-                            out quad);
-                        if (cutter != null)
-                        {
-                            cutter.Dispose();
-                        }
+                            tgt.Brep, st, scopeMode, customRadius, globalDiag, tol, out interCrvs, out quad);
+                        if (cutter != null) cutter.Dispose();
                         if (interCrvs != null)
                         {
                             for (int k = 0; k < interCrvs.Length; k++)
                             {
-                                if (interCrvs[k] != null)
+                                if (interCrvs[k] != null) conduit.IntersectionCurves.Add(interCrvs[k]);
+                            }
+                        }
+                        if (quad != null)
+                        {
+                            conduit.CutPlaneQuads.Add(quad);
+                            anyQuad = true;
+                        }
+                    }
+                    else if (tgt.Mesh != null && computeMeshIntersections)
+                    {
+                        Polyline[] hitPolys;
+                        Point3d[] quad;
+                        Mesh mCutter = ModelRepairEngine.BuildLocalMeshCutter(
+                            tgt.Mesh, st, scopeMode, customRadius, globalDiag, tol, out hitPolys, out quad);
+                        if (mCutter != null) mCutter.Dispose();
+                        if (hitPolys != null)
+                        {
+                            for (int k = 0; k < hitPolys.Length; k++)
+                            {
+                                if (hitPolys[k] != null && hitPolys[k].Count >= 2)
                                 {
-                                    conduit.IntersectionCurves.Add(interCrvs[k]);
+                                    conduit.IntersectionCurves.Add(new PolylineCurve(hitPolys[k]));
                                 }
                             }
                         }
@@ -283,27 +354,13 @@ namespace BoardTools.Commands
                             anyQuad = true;
                         }
                     }
-
-                    // 若当前切站暂未相交任何物体，仍画出占位小框提示切面姿态
-                    if (!anyQuad)
-                    {
-                        double previewR = Math.Max(globalDiag * 0.12, 30.0);
-                        Plane pl = st.CutPlane;
-                        conduit.CutPlaneQuads.Add(new Point3d[]
-                        {
-                            pl.PointAt(-previewR, -previewR),
-                            pl.PointAt(previewR, -previewR),
-                            pl.PointAt(previewR, previewR),
-                            pl.PointAt(-previewR, previewR)
-                        });
-                    }
                 }
-                else
+
+                if (!anyQuad)
                 {
-                    // 刀数过多（>60）时仅绘制轻量刀片框，避免预览卡顿
                     double previewR = (scopeMode == (int)SmartSplitScopeMode.CustomRadius)
                         ? Math.Max(customRadius, tol * 10.0)
-                        : Math.Max(globalDiag * 0.18, 40.0);
+                        : Math.Max(globalDiag * 0.16, 35.0);
                     Plane pl = st.CutPlane;
                     conduit.CutPlaneQuads.Add(new Point3d[]
                     {
@@ -318,10 +375,10 @@ namespace BoardTools.Commands
 
         protected override Result RunCommand(RhinoDoc doc, RunMode mode)
         {
-            // 第一步：选择待分割实体或曲面
+            // 第一步：选择待分割实体、曲面或网格
             GetObject go = new GetObject();
-            go.SetCommandPrompt("选择要分割的实体或曲面（可多选）");
-            go.GeometryFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion;
+            go.SetCommandPrompt("选择要分割的实体、曲面或网格（可多选）");
+            go.GeometryFilter = ObjectType.Brep | ObjectType.Surface | ObjectType.Extrusion | ObjectType.Mesh;
             go.SubObjectSelect = false;
             go.EnablePreSelect(true, true);
             go.GetMultiple(1, 0);
@@ -330,32 +387,47 @@ namespace BoardTools.Commands
                 return go.CommandResult();
             }
 
-            List<ObjRef> refs = new List<ObjRef>();
-            List<RhinoObject> origObjs = new List<RhinoObject>();
-            List<Brep> sourceBreps = new List<Brep>();
+            List<SplitTarget> targets = new List<SplitTarget>();
             BoundingBox totalBbox = BoundingBox.Empty;
+            int totalMeshFaces = 0;
 
             for (int i = 0; i < go.ObjectCount; i++)
             {
-                ObjRef r = go.Object(i);
-                RhinoObject obj = r.Object();
+                RhinoObject obj = go.Object(i).Object();
                 if (obj == null) continue;
+
+                Mesh asMesh = obj.Geometry as Mesh;
+                if (asMesh != null)
+                {
+                    SplitTarget st = new SplitTarget();
+                    st.OrigObj = obj;
+                    st.Mesh = asMesh.DuplicateMesh();
+                    targets.Add(st);
+                    totalMeshFaces += asMesh.Faces.Count;
+                    totalBbox.Union(asMesh.GetBoundingBox(true));
+                    continue;
+                }
+
                 Brep b = DocHelper.CoerceBrep(obj);
-                if (b == null) continue;
-                refs.Add(r);
-                origObjs.Add(obj);
-                sourceBreps.Add(b);
-                totalBbox.Union(b.GetBoundingBox(true));
+                if (b != null)
+                {
+                    SplitTarget st = new SplitTarget();
+                    st.OrigObj = obj;
+                    st.Brep = b;
+                    targets.Add(st);
+                    totalBbox.Union(b.GetBoundingBox(true));
+                }
             }
 
-            if (sourceBreps.Count == 0 || !totalBbox.IsValid)
+            if (targets.Count == 0 || !totalBbox.IsValid)
             {
-                RhinoApp.WriteLine("未选中有效的实体或曲面。");
+                RhinoApp.WriteLine("未选中有效的实体、曲面或网格。");
                 return Result.Cancel;
             }
 
             double tol = doc.ModelAbsoluteTolerance;
             double globalDiag = Math.Max(totalBbox.Diagonal.Length, 100.0);
+            Plane activeCPlane = doc.Views.ActiveView != null ? doc.Views.ActiveView.ActiveViewport.ConstructionPlane() : Plane.WorldXY;
             Curve pathCurve = null;
 
             try
@@ -364,16 +436,121 @@ namespace BoardTools.Commands
                 doc.Objects.UnselectAll();
                 doc.Views.Redraw();
 
-                // 第二步：选择路径线（曲线 / 边缘 / 两点 / 坐标轴）
+                // 第二步：选择路径线（曲线 / 边缘 / 两点 / 坐标轴 / 线框抠切）
+                bool isLoopCutout;
                 bool pathCancelled;
-                pathCurve = PickOrBuildPathCurve(totalBbox, tol, out pathCancelled);
+                pathCurve = PickOrBuildPathCurve(totalBbox, tol, out isLoopCutout, out pathCancelled);
                 if (pathCurve == null)
                 {
                     return pathCancelled ? Result.Cancel : Result.Failure;
                 }
 
-                // 第三步：读取记忆参数并进入实时预览调参循环
+                // 闭合线框抠切模式：直接贯穿抠切并强力封口
+                if (isLoopCutout)
+                {
+                    Plane loopPlane;
+                    if (!pathCurve.TryGetPlane(out loopPlane, Math.Max(tol * 20.0, 0.5)))
+                    {
+                        loopPlane = activeCPlane;
+                    }
+
+                    List<Guid> loopCreated = new List<Guid>();
+                    int loopFailed = 0;
+
+                    doc.Views.RedrawEnabled = false;
+                    try
+                    {
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            SplitTarget tgt = targets[i];
+                            ObjectAttributes origAttr = tgt.OrigObj.Attributes.Duplicate();
+                            List<Guid> addedForObj = new List<Guid>();
+                            bool ok = true;
+                            string errMsg = "";
+
+                            if (tgt.Brep != null)
+                            {
+                                List<Brep> pieces;
+                                if (!ModelRepairEngine.SplitBrepByClosedLoop(tgt.Brep, pathCurve, loopPlane, globalDiag, tol, out pieces, out errMsg))
+                                {
+                                    loopFailed++;
+                                    RhinoApp.WriteLine("跳过：" + errMsg);
+                                    continue;
+                                }
+                                for (int p = 0; p < pieces.Count; p++)
+                                {
+                                    Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
+                                    if (gid == Guid.Empty) ok = false;
+                                    else addedForObj.Add(gid);
+                                    pieces[p].Dispose();
+                                }
+                            }
+                            else if (tgt.Mesh != null)
+                            {
+                                List<Mesh> pieces;
+                                if (!ModelRepairEngine.SplitMeshByClosedLoop(tgt.Mesh, pathCurve, loopPlane, globalDiag, tol, out pieces, out errMsg))
+                                {
+                                    loopFailed++;
+                                    RhinoApp.WriteLine("跳过：" + errMsg);
+                                    continue;
+                                }
+                                for (int p = 0; p < pieces.Count; p++)
+                                {
+                                    Guid gid = doc.Objects.AddMesh(pieces[p], origAttr);
+                                    if (gid == Guid.Empty) ok = false;
+                                    else addedForObj.Add(gid);
+                                    pieces[p].Dispose();
+                                }
+                            }
+
+                            if (ok && addedForObj.Count > 0)
+                            {
+                                doc.Objects.Delete(tgt.OrigObj.Id, true);
+                                loopCreated.AddRange(addedForObj);
+                            }
+                            else
+                            {
+                                for (int a = 0; a < addedForObj.Count; a++) doc.Objects.Delete(addedForObj[a], true);
+                                loopFailed++;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        doc.Views.RedrawEnabled = true;
+                        doc.Views.Redraw();
+                    }
+
+                    if (loopCreated.Count > 0)
+                    {
+                        doc.Objects.UnselectAll();
+                        doc.Objects.Select(loopCreated);
+                        doc.Views.Redraw();
+                    }
+
+                    RhinoApp.WriteLine(
+                        "线框抠切完成：共生成 " + loopCreated.Count + " 块（已保留原图层与线框）" +
+                        (loopFailed > 0 ? ("，跳过 " + loopFailed + " 个物件") : "") + "。");
+                    return Result.Success;
+                }
+
+                // 第三步：检测是否选中闭合平面线框（支持自动预设「线框抠切」），并进入实时预览调参循环
+                bool pathClosed = pathCurve.IsClosed;
+                Plane detectedLoopPlane = activeCPlane;
+                bool isPlanarClosedLoop = pathClosed && pathCurve.TryGetPlane(out detectedLoopPlane, Math.Max(tol * 20.0, 0.5));
+                if (!isPlanarClosedLoop)
+                {
+                    detectedLoopPlane = activeCPlane;
+                }
+
                 int splitMode = DocHelper.GetParam<int>("SmartSplit_SplitMode", 0);
+                if (splitMode > 1) splitMode = 0;
+                if (isPlanarClosedLoop)
+                {
+                    // 选中闭合平面框（如红框/矩形）时自动设为「线框抠切」
+                    splitMode = 2;
+                }
+
                 int countVal = DocHelper.GetParam<int>("SmartSplit_Count", 4);
                 double stepLength = DocHelper.GetParam<double>("SmartSplit_StepLength", 600.0);
                 int remainderMode = DocHelper.GetParam<int>("SmartSplit_RemainderMode", 0);
@@ -386,14 +563,14 @@ namespace BoardTools.Commands
                 if (countVal < 2) countVal = 2;
                 if (stepLength <= 0.1) stepLength = 600.0;
 
-                string[] modeNames = new string[] { "等分数", "定尺寸" };
+                string[] modeNames = isPlanarClosedLoop
+                    ? new string[] { "等分数", "定尺寸", "线框抠切" }
+                    : new string[] { "等分数", "定尺寸" };
                 string[] remNames = new string[] { "留尾块", "并入末块", "两端对称" };
                 string[] orientNames = new string[] { "3D垂直", "竖直切割", "平行切割" };
                 string[] scopeNames = new string[] { "自动防穿切", "贯通全实体", "局部半径" };
 
-                Plane activeCPlane = doc.Views.ActiveView != null ? doc.Views.ActiveView.ActiveViewport.ConstructionPlane() : Plane.WorldXY;
                 double totalPathLen = pathCurve.GetLength();
-                bool pathClosed = pathCurve.IsClosed;
 
                 SmartSplitPreviewConduit conduit = new SmartSplitPreviewConduit();
                 conduit.Enabled = true;
@@ -403,50 +580,70 @@ namespace BoardTools.Commands
                 {
                     while (true)
                     {
-                        string warnMsg;
-                        stations = SplitGeometryEngine.BuildPathCutStations(
-                            pathCurve,
-                            splitMode,
-                            countVal,
-                            stepLength,
-                            remainderMode,
-                            reverse,
-                            orientMode,
-                            activeCPlane,
-                            out warnMsg);
-
-                        UpdatePreview(
-                            conduit,
-                            pathCurve,
-                            sourceBreps,
-                            stations,
-                            splitMode,
-                            remainderMode,
-                            reverse,
-                            scopeMode,
-                            customRadius,
-                            globalDiag,
-                            tol);
-                        doc.Views.Redraw();
-
-                        if (!string.IsNullOrEmpty(warnMsg))
+                        if (splitMode == 2 && isPlanarClosedLoop)
                         {
-                            RhinoApp.WriteLine("提示：" + warnMsg);
+                            conduit.ClearData();
+                            conduit.PathCurve = pathCurve;
+                            conduit.IntersectionCurves.Add(pathCurve.DuplicateCurve());
+                            conduit.StartPoint = pathCurve.PointAtStart;
+                            conduit.StartDirection = Vector3d.Unset;
+                            conduit.StatusBadge = "线框抠切";
+                            doc.Views.Redraw();
+                            RhinoApp.WriteLine("检测到闭合平面线框，已自动设为「线框抠切」（可切换为等分数/定尺寸沿环切割），按回车极速抠切。");
                         }
                         else
                         {
-                            int expectedPieces = pathClosed ? stations.Count : (stations.Count + 1);
-                            string extra = splitMode == (int)SmartSplitMode.ByCount
-                                ? ("均长约 " + (totalPathLen / countVal).ToString("F1"))
-                                : ("定距 " + stepLength.ToString("F1") + " / " + remNames[remainderMode]);
-                            string perfTip = stations.Count > 60 ? "（刀数>60，预览已简化为刀框）" : "";
-                            RhinoApp.WriteLine(
-                                "预览：路径总长 " + totalPathLen.ToString("F1") + (pathClosed ? "(闭合)" : "") +
-                                " | " + stations.Count + " 刀 → 约 " + expectedPieces + " 块 | " + extra + perfTip);
+                            string warnMsg;
+                            stations = SplitGeometryEngine.BuildPathCutStations(
+                                pathCurve,
+                                splitMode,
+                                countVal,
+                                stepLength,
+                                remainderMode,
+                                reverse,
+                                orientMode,
+                                activeCPlane,
+                                out warnMsg);
+
+                            bool usedLightMeshPreview;
+                            UpdatePreview(
+                                conduit,
+                                pathCurve,
+                                targets,
+                                stations,
+                                totalMeshFaces,
+                                splitMode,
+                                remainderMode,
+                                reverse,
+                                scopeMode,
+                                customRadius,
+                                globalDiag,
+                                tol,
+                                out usedLightMeshPreview);
+                            doc.Views.Redraw();
+
+                            if (!string.IsNullOrEmpty(warnMsg))
+                            {
+                                RhinoApp.WriteLine("提示：" + warnMsg);
+                            }
+                            else
+                            {
+                                int expectedPieces = pathClosed ? stations.Count : (stations.Count + 1);
+                                string extra = splitMode == (int)SmartSplitMode.ByCount
+                                    ? ("均长约 " + (totalPathLen / countVal).ToString("F1"))
+                                    : ("定距 " + stepLength.ToString("F1") + " / " + remNames[remainderMode]);
+                                string perfTip = "";
+                                if (usedLightMeshPreview) perfTip = "（超大网格已启用轻量刀框预览）";
+                                else if (stations.Count > 60) perfTip = "（刀数>60，预览已简化为刀框）";
+
+                                RhinoApp.WriteLine(
+                                    "预览：路径总长 " + totalPathLen.ToString("F1") + (pathClosed ? "(闭合)" : "") +
+                                    " | " + stations.Count + " 刀 → 约 " + expectedPieces + " 块 | " + extra + perfTip);
+                            }
                         }
 
                         GetOption opt = new GetOption();
-                        opt.SetCommandPrompt("确认红色切线预览无误后按回车执行切割");
+                        opt.SetCommandPrompt("确认预览无误后按回车执行切割");
                         opt.AcceptNothing(true);
 
                         int idxMode = opt.AddOptionList("模式", modeNames, splitMode);
@@ -457,24 +654,29 @@ namespace BoardTools.Commands
                         int idxLen = -1;
                         int idxRem = -1;
                         int idxReverse = -1;
+                        int idxOrient = -1;
+                        int idxScope = -1;
                         int idxRadius = -1;
 
                         if (splitMode == (int)SmartSplitMode.ByCount)
                         {
                             idxCount = opt.AddOptionInteger("块数", ref optCount, "按路径真实弧长均分块数");
                         }
-                        else
+                        else if (splitMode == (int)SmartSplitMode.ByLength)
                         {
                             idxLen = opt.AddOptionDouble("尺寸", ref optLen, "按路径真实弧长定距尺寸");
                             idxRem = opt.AddOptionList("余料", remNames, remainderMode);
                             idxReverse = opt.AddOption("反转方向");
                         }
 
-                        int idxOrient = opt.AddOptionList("垂直方式", orientNames, orientMode);
-                        int idxScope = opt.AddOptionList("范围", scopeNames, scopeMode);
-                        if (scopeMode == (int)SmartSplitScopeMode.CustomRadius)
+                        if (splitMode != 2)
                         {
-                            idxRadius = opt.AddOptionDouble("半径", ref optRadius, "局部刀片半径");
+                            idxOrient = opt.AddOptionList("垂直方式", orientNames, orientMode);
+                            idxScope = opt.AddOptionList("范围", scopeNames, scopeMode);
+                            if (scopeMode == (int)SmartSplitScopeMode.CustomRadius)
+                            {
+                                idxRadius = opt.AddOptionDouble("半径", ref optRadius, "局部刀片半径");
+                            }
                         }
 
                         GetResult res = opt.Get();
@@ -482,38 +684,14 @@ namespace BoardTools.Commands
                         {
                             CommandLineOption clo = opt.Option();
                             if (clo == null) continue;
-                            if (clo.Index == idxMode)
-                            {
-                                splitMode = clo.CurrentListOptionIndex;
-                            }
-                            else if (clo.Index == idxCount)
-                            {
-                                countVal = optCount.CurrentValue;
-                            }
-                            else if (clo.Index == idxLen)
-                            {
-                                stepLength = optLen.CurrentValue;
-                            }
-                            else if (clo.Index == idxRem)
-                            {
-                                remainderMode = clo.CurrentListOptionIndex;
-                            }
-                            else if (clo.Index == idxReverse)
-                            {
-                                reverse = !reverse;
-                            }
-                            else if (clo.Index == idxOrient)
-                            {
-                                orientMode = clo.CurrentListOptionIndex;
-                            }
-                            else if (clo.Index == idxScope)
-                            {
-                                scopeMode = clo.CurrentListOptionIndex;
-                            }
-                            else if (clo.Index == idxRadius)
-                            {
-                                customRadius = optRadius.CurrentValue;
-                            }
+                            if (clo.Index == idxMode) splitMode = clo.CurrentListOptionIndex;
+                            else if (clo.Index == idxCount) countVal = optCount.CurrentValue;
+                            else if (clo.Index == idxLen) stepLength = optLen.CurrentValue;
+                            else if (clo.Index == idxRem) remainderMode = clo.CurrentListOptionIndex;
+                            else if (clo.Index == idxReverse) reverse = !reverse;
+                            else if (clo.Index == idxOrient) orientMode = clo.CurrentListOptionIndex;
+                            else if (clo.Index == idxScope) scopeMode = clo.CurrentListOptionIndex;
+                            else if (clo.Index == idxRadius) customRadius = optRadius.CurrentValue;
                             continue;
                         }
                         if (res == GetResult.Nothing)
@@ -528,6 +706,89 @@ namespace BoardTools.Commands
                     conduit.Enabled = false;
                     conduit.ClearData();
                     doc.Views.Redraw();
+                }
+
+                // 若当前选择了「线框抠切」，直接执行极速闭合线框抠切
+                if (splitMode == 2 && isPlanarClosedLoop)
+                {
+                    List<Guid> loopCreated = new List<Guid>();
+                    int loopFailed = 0;
+
+                    doc.Views.RedrawEnabled = false;
+                    try
+                    {
+                        for (int i = 0; i < targets.Count; i++)
+                        {
+                            SplitTarget tgt = targets[i];
+                            ObjectAttributes origAttr = tgt.OrigObj.Attributes.Duplicate();
+                            List<Guid> addedForObj = new List<Guid>();
+                            bool ok = true;
+                            string errMsg = "";
+
+                            if (tgt.Brep != null)
+                            {
+                                List<Brep> pieces;
+                                if (!ModelRepairEngine.SplitBrepByClosedLoop(tgt.Brep, pathCurve, detectedLoopPlane, globalDiag, tol, out pieces, out errMsg))
+                                {
+                                    loopFailed++;
+                                    RhinoApp.WriteLine("跳过：" + errMsg);
+                                    continue;
+                                }
+                                for (int p = 0; p < pieces.Count; p++)
+                                {
+                                    Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
+                                    if (gid == Guid.Empty) ok = false;
+                                    else addedForObj.Add(gid);
+                                    pieces[p].Dispose();
+                                }
+                            }
+                            else if (tgt.Mesh != null)
+                            {
+                                List<Mesh> pieces;
+                                if (!ModelRepairEngine.SplitMeshByClosedLoop(tgt.Mesh, pathCurve, detectedLoopPlane, globalDiag, tol, out pieces, out errMsg))
+                                {
+                                    loopFailed++;
+                                    RhinoApp.WriteLine("跳过：" + errMsg);
+                                    continue;
+                                }
+                                for (int p = 0; p < pieces.Count; p++)
+                                {
+                                    Guid gid = doc.Objects.AddMesh(pieces[p], origAttr);
+                                    if (gid == Guid.Empty) ok = false;
+                                    else addedForObj.Add(gid);
+                                    pieces[p].Dispose();
+                                }
+                            }
+
+                            if (ok && addedForObj.Count > 0)
+                            {
+                                doc.Objects.Delete(tgt.OrigObj.Id, true);
+                                loopCreated.AddRange(addedForObj);
+                            }
+                            else
+                            {
+                                for (int a = 0; a < addedForObj.Count; a++) doc.Objects.Delete(addedForObj[a], true);
+                                loopFailed++;
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        doc.Views.RedrawEnabled = true;
+                        doc.Views.Redraw();
+                    }
+
+                    if (loopCreated.Count > 0)
+                    {
+                        doc.Objects.UnselectAll();
+                        doc.Objects.Select(loopCreated);
+                        doc.Views.Redraw();
+                    }
+
+                    RhinoApp.WriteLine(
+                        "线框抠切完成：共生成 " + loopCreated.Count + " 块（已保留原图层与线框）" +
+                        (loopFailed > 0 ? ("，跳过 " + loopFailed + " 个物件") : "") + "。");
+                    return Result.Success;
                 }
 
                 // 保存本次参数供下次记忆
@@ -553,49 +814,57 @@ namespace BoardTools.Commands
                 doc.Views.RedrawEnabled = false;
                 try
                 {
-                    for (int i = 0; i < sourceBreps.Count; i++)
+                    for (int i = 0; i < targets.Count; i++)
                     {
-                        RhinoObject origObj = origObjs[i];
-                        Brep brep = sourceBreps[i];
-
-                        List<Brep> pieces;
-                        string errMsg;
-                        if (!SplitGeometryEngine.SplitBrepByPath(brep, stations, scopeMode, customRadius, globalDiag, tol, out pieces, out errMsg))
-                        {
-                            failedCount++;
-                            RhinoApp.WriteLine("跳过：" + errMsg);
-                            continue;
-                        }
-
-                        ObjectAttributes origAttr = origObj.Attributes.Duplicate();
+                        SplitTarget tgt = targets[i];
+                        ObjectAttributes origAttr = tgt.OrigObj.Attributes.Duplicate();
                         List<Guid> addedForObj = new List<Guid>();
                         bool ok = true;
-                        for (int p = 0; p < pieces.Count; p++)
+                        string errMsg = "";
+
+                        if (tgt.Brep != null)
                         {
-                            Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
-                            if (gid == Guid.Empty)
+                            List<Brep> pieces;
+                            if (!SplitGeometryEngine.SplitBrepByPath(tgt.Brep, stations, scopeMode, customRadius, globalDiag, tol, out pieces, out errMsg))
                             {
-                                ok = false;
-                                break;
+                                failedCount++;
+                                RhinoApp.WriteLine("跳过：" + errMsg);
+                                continue;
                             }
-                            addedForObj.Add(gid);
+                            for (int p = 0; p < pieces.Count; p++)
+                            {
+                                Guid gid = doc.Objects.AddBrep(pieces[p], origAttr);
+                                if (gid == Guid.Empty) ok = false;
+                                else addedForObj.Add(gid);
+                                pieces[p].Dispose();
+                            }
                         }
-                        for (int p = 0; p < pieces.Count; p++)
+                        else if (tgt.Mesh != null)
                         {
-                            if (pieces[p] != null) pieces[p].Dispose();
+                            List<Mesh> pieces;
+                            if (!ModelRepairEngine.SplitMeshByPath(tgt.Mesh, stations, scopeMode, customRadius, globalDiag, tol, out pieces, out errMsg))
+                            {
+                                failedCount++;
+                                RhinoApp.WriteLine("跳过：" + errMsg);
+                                continue;
+                            }
+                            for (int p = 0; p < pieces.Count; p++)
+                            {
+                                Guid gid = doc.Objects.AddMesh(pieces[p], origAttr);
+                                if (gid == Guid.Empty) ok = false;
+                                else addedForObj.Add(gid);
+                                pieces[p].Dispose();
+                            }
                         }
 
                         if (ok && addedForObj.Count > 0)
                         {
-                            doc.Objects.Delete(origObj.Id, true);
+                            doc.Objects.Delete(tgt.OrigObj.Id, true);
                             created.AddRange(addedForObj);
                         }
                         else
                         {
-                            for (int a = 0; a < addedForObj.Count; a++)
-                            {
-                                doc.Objects.Delete(addedForObj[a], true);
-                            }
+                            for (int a = 0; a < addedForObj.Count; a++) doc.Objects.Delete(addedForObj[a], true);
                             failedCount++;
                         }
                     }
@@ -620,16 +889,11 @@ namespace BoardTools.Commands
             }
             finally
             {
-                if (pathCurve != null)
+                if (pathCurve != null) pathCurve.Dispose();
+                for (int i = 0; i < targets.Count; i++)
                 {
-                    pathCurve.Dispose();
-                }
-                for (int i = 0; i < sourceBreps.Count; i++)
-                {
-                    if (sourceBreps[i] != null)
-                    {
-                        sourceBreps[i].Dispose();
-                    }
+                    if (targets[i].Brep != null) targets[i].Brep.Dispose();
+                    if (targets[i].Mesh != null) targets[i].Mesh.Dispose();
                 }
             }
         }

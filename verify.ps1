@@ -56,7 +56,7 @@ $cmdTypes = @($types | Where-Object { $_.BaseType -ne $null -and $_.BaseType.Ful
 $panelTypes = @($types | Where-Object { $_.GetInterface('Rhino.UI.IPanel') -ne $null })
 
 Assert-True ($pluginTypes.Count -eq 1) "Contains 1 PlugIn subclass (actual: $($pluginTypes.Count))"
-Assert-True ($cmdTypes.Count -eq 13) "Contains 13 Command subclasses (actual: $($cmdTypes.Count))"
+Assert-True ($cmdTypes.Count -eq 15) "Contains 15 Command subclasses (actual: $($cmdTypes.Count))"
 Assert-True ($panelTypes.Count -eq 1) "Contains 1 IPanel implementation (actual: $($panelTypes.Count))"
 if ($panelTypes.Count -eq 1) {
     $pg = $panelTypes[0].GetCustomAttributes([System.Runtime.InteropServices.GuidAttribute], $false)
@@ -106,7 +106,7 @@ Assert-True ([BoardTools.Core.DocHelper]::NaturalSortCompare('A-2', 'A-10') -lt 
 Assert-True ([BoardTools.Core.DocHelper]::NaturalSortCompare('B-01', 'A-99') -gt 0) 'NaturalSortCompare orders A-99 before B-01'
 
 # 6. QuickCmdSyncHelper metadata count
-Assert-True ([BoardTools.Core.QuickCmdSyncHelper]::AllTools.Length -eq 11) 'QuickCmdSyncHelper defines all 11 tools'
+Assert-True ([BoardTools.Core.QuickCmdSyncHelper]::AllTools.Length -eq 13) 'QuickCmdSyncHelper defines all 13 tools'
 
 # 7. Large board triangle non-collinearity regression tests (>1000mm and >10000mm!)
 Assert-True ([BoardTools.Core.FlattenEngine]::CheckTriangleNonCollinear(2000.0, 0.0, 0.0, 2000.0, 1200.0, 0.0)) '2000x1200mm board is NOT falsely flagged collinear'
@@ -155,11 +155,11 @@ Assert-True ($pref1 -ne $null -and $pref1.CustomName -eq 'ManualFlat' -and $pref
 
 $orderedAll = $sAdv2.GetOrderedTools($true)
 $orderedVis = $sAdv2.GetOrderedTools($false)
-Assert-True ($orderedAll.Count -eq 11 -and $orderedAll[0].CommandName -eq 'BT_FlattenManual' -and $orderedAll[1].CommandName -eq 'BT_DimSize') 'GetOrderedTools(true) puts custom order first and keeps all 11'
-Assert-True ($orderedVis.Count -eq 10) 'GetOrderedTools(false) filters out hidden tool (actual: 10)'
+Assert-True ($orderedAll.Count -eq 13 -and $orderedAll[0].CommandName -eq 'BT_FlattenManual' -and $orderedAll[1].CommandName -eq 'BT_DimSize') 'GetOrderedTools(true) puts custom order first and keeps all 13'
+Assert-True ($orderedVis.Count -eq 12) 'GetOrderedTools(false) filters out hidden tool (actual: 12)'
 
 $sAdv2.ResetLayoutAndVisibility()
-Assert-True ($sAdv2.ToolOrder.Count -eq 0 -and $sAdv2.GetOrderedTools($false).Count -eq 11) 'ResetLayoutAndVisibility restores default order and all 11 visible'
+Assert-True ($sAdv2.ToolOrder.Count -eq 0 -and $sAdv2.GetOrderedTools($false).Count -eq 13) 'ResetLayoutAndVisibility restores default order and all 13 visible'
 
 # 10. BoardAliasHelper safe execution outside Rhino
 $allAliases = [BoardTools.Core.BoardAliasHelper]::GetAllAliases()
@@ -310,6 +310,75 @@ $dClosedLen = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistance
 Assert-True ($dClosedLen.Count -eq 5 -and [Math]::Abs($dClosedLen[0] - 0.0) -lt 1e-6 -and [Math]::Abs($dClosedLen[4] - 2400.0) -lt 1e-6) 'Closed KeepTail 2600/600 -> 0, 600, 1200, 1800, 2400'
 $dClosedRev = [BoardTools.Core.SplitGeometryEngine]::ComputeArcLengthCutDistances(2600.0, $true, 1, 0, 600.0, 0, $true)
 Assert-True ($dClosedRev.Count -eq 5 -and [Math]::Abs($dClosedRev[0] - 0.0) -lt 1e-6 -and [Math]::Abs($dClosedRev[1] - 200.0) -lt 1e-6 -and [Math]::Abs($dClosedRev[4] - 2000.0) -lt 1e-6) 'Closed KeepTail reversed 2600/600 -> 0, 200, 800, 1400, 2000'
+
+# 18. ModelRepairEngine & new commands reflection + pure math tests
+$mreType = $asm.GetType('BoardTools.Core.ModelRepairEngine')
+Assert-True ($mreType -ne $null) 'ModelRepairEngine type exists'
+Assert-True (@($mreType.GetMethods() | Where-Object { $_.Name -eq 'CleanMesh' }).Count -ge 1 -and $mreType.GetMethod('CleanBreps') -ne $null -and $mreType.GetMethod('ShrinkWrapObjects') -ne $null) 'ModelRepairEngine exposes CleanMesh, CleanBreps, ShrinkWrapObjects'
+Assert-True ($mreType.GetMethod('ForceCapMesh') -ne $null -and $mreType.GetMethod('ForceCapBrep') -ne $null -and $mreType.GetMethod('ExtrudeReliefToBackPlane') -ne $null) 'ModelRepairEngine exposes ForceCapMesh, ForceCapBrep, ExtrudeReliefToBackPlane'
+Assert-True ($mreType.GetMethod('SplitMeshByPath') -ne $null -and $mreType.GetMethod('SplitBrepByClosedLoop') -ne $null -and $mreType.GetMethod('SplitMeshByClosedLoop') -ne $null) 'ModelRepairEngine exposes mesh path split and closed-loop cutout methods'
+Assert-True ($asm.GetType('BoardTools.Commands.ModelRepairCommand') -ne $null -and $asm.GetType('BoardTools.Commands.ForceCapCommand') -ne $null) 'ModelRepairCommand and ForceCapCommand exist'
+
+# RecommendShrinkWrapEdgeLength bounds & quality levels (relief-tuned)
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(1200.0, 0) - 1.0) -lt 1e-6) 'ShrinkWrap Fine 1200 -> 1.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(100.0, 0) - 0.5) -lt 1e-6) 'ShrinkWrap Fine clamps min 0.5'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(10000.0, 0) - 2.0) -lt 1e-6) 'ShrinkWrap Fine clamps max 2.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(1800.0, 1) - 3.0) -lt 1e-6) 'ShrinkWrap Standard 1800 -> 3.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(50.0, 1) - 1.0) -lt 1e-6) 'ShrinkWrap Standard clamps min 1.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(6000.0, 1) - 4.0) -lt 1e-6) 'ShrinkWrap Standard clamps max 4.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(1500.0, 2) - 5.0) -lt 1e-6) 'ShrinkWrap Fast 1500 -> 5.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(100.0, 2) - 2.0) -lt 1e-6) 'ShrinkWrap Fast clamps min 2.0'
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::RecommendShrinkWrapEdgeLength(9000.0, 2) - 8.0) -lt 1e-6) 'ShrinkWrap Fast clamps max 8.0'
+
+# ClipMeshByPlane & 7-param CleanMesh reflection + IsConvexPolygon2D pure math tests
+Assert-True ($mreType.GetMethod('ClipMeshByPlane') -ne $null -and $mreType.GetMethod('ComputeLocalMeshCutBounds') -ne $null) 'ModelRepairEngine exposes ClipMeshByPlane and ComputeLocalMeshCutBounds'
+$cleanMethods = @($mreType.GetMethods() | Where-Object { $_.Name -eq 'CleanMesh' })
+Assert-True (($cleanMethods | Where-Object { $_.GetParameters().Length -eq 7 }).Count -eq 1) 'ModelRepairEngine exposes 7-param CleanMesh with extractNonManifold'
+$cvxX = [double[]]@(0.0, 100.0, 100.0, 0.0)
+$cvxY = [double[]]@(0.0, 0.0, 100.0, 100.0)
+Assert-True ([BoardTools.Core.ModelRepairEngine]::IsConvexPolygon2D($cvxX, $cvxY)) 'IsConvexPolygon2D returns true for rectangle'
+$cncX = [double[]]@(0.0, 100.0, 100.0, 40.0, 40.0, 0.0)
+$cncY = [double[]]@(0.0, 0.0, 40.0, 40.0, 100.0, 100.0)
+Assert-True (-not [BoardTools.Core.ModelRepairEngine]::IsConvexPolygon2D($cncX, $cncY)) 'IsConvexPolygon2D returns false for concave L-shape'
+
+# SignedArea2D & PointInPolygon2D
+$sqX = [double[]]@(0.0, 10.0, 10.0, 0.0)
+$sqY = [double[]]@(0.0, 0.0, 10.0, 10.0)
+Assert-True ([Math]::Abs([BoardTools.Core.ModelRepairEngine]::SignedArea2D($sqX, $sqY) - 100.0) -lt 1e-6) 'SignedArea2D CCW 10x10 square = +100'
+Assert-True ([BoardTools.Core.ModelRepairEngine]::PointInPolygon2D(5.0, 5.0, $sqX, $sqY)) 'PointInPolygon2D detects interior point'
+Assert-True (-not [BoardTools.Core.ModelRepairEngine]::PointInPolygon2D(15.0, 5.0, $sqX, $sqY)) 'PointInPolygon2D rejects exterior point'
+
+# ClassifyPlanarLoops2D: outer + 1 hole
+$lXs1 = New-Object 'System.Collections.Generic.List[double[]]'
+$lYs1 = New-Object 'System.Collections.Generic.List[double[]]'
+$lXs1.Add([double[]]@(0.0, 100.0, 100.0, 0.0))
+$lYs1.Add([double[]]@(0.0, 0.0, 100.0, 100.0))
+$lXs1.Add([double[]]@(20.0, 80.0, 80.0, 20.0))
+$lYs1.Add([double[]]@(20.0, 20.0, 80.0, 80.0))
+$grp1 = [BoardTools.Core.ModelRepairEngine]::ClassifyPlanarLoops2D($lXs1, $lYs1)
+Assert-True ($grp1.Count -eq 1 -and $grp1[0].OuterIndex -eq 0 -and $grp1[0].HoleIndices.Count -eq 1 -and $grp1[0].HoleIndices[0] -eq 1) 'ClassifyPlanarLoops2D pairs outer + hole'
+
+# ClassifyPlanarLoops2D: two disjoint outers
+$lXs2 = New-Object 'System.Collections.Generic.List[double[]]'
+$lYs2 = New-Object 'System.Collections.Generic.List[double[]]'
+$lXs2.Add([double[]]@(0.0, 10.0, 10.0, 0.0))
+$lYs2.Add([double[]]@(0.0, 0.0, 10.0, 10.0))
+$lXs2.Add([double[]]@(50.0, 60.0, 60.0, 50.0))
+$lYs2.Add([double[]]@(0.0, 0.0, 10.0, 10.0))
+$grp2 = [BoardTools.Core.ModelRepairEngine]::ClassifyPlanarLoops2D($lXs2, $lYs2)
+Assert-True ($grp2.Count -eq 2 -and $grp2[0].HoleIndices.Count -eq 0 -and $grp2[1].HoleIndices.Count -eq 0) 'ClassifyPlanarLoops2D keeps 2 disjoint outers separate'
+
+# ClassifyPlanarLoops2D: 3-level nested outer -> hole -> island
+$lXs3 = New-Object 'System.Collections.Generic.List[double[]]'
+$lYs3 = New-Object 'System.Collections.Generic.List[double[]]'
+$lXs3.Add([double[]]@(0.0, 100.0, 100.0, 0.0))
+$lYs3.Add([double[]]@(0.0, 0.0, 100.0, 100.0))
+$lXs3.Add([double[]]@(10.0, 90.0, 90.0, 10.0))
+$lYs3.Add([double[]]@(10.0, 10.0, 90.0, 90.0))
+$lXs3.Add([double[]]@(30.0, 70.0, 70.0, 30.0))
+$lYs3.Add([double[]]@(30.0, 30.0, 70.0, 70.0))
+$grp3 = [BoardTools.Core.ModelRepairEngine]::ClassifyPlanarLoops2D($lXs3, $lYs3)
+Assert-True ($grp3.Count -eq 2 -and $grp3[0].OuterIndex -eq 0 -and $grp3[0].HoleIndices.Count -eq 1 -and $grp3[0].HoleIndices[0] -eq 1 -and $grp3[1].OuterIndex -eq 2 -and $grp3[1].HoleIndices.Count -eq 0) 'ClassifyPlanarLoops2D handles 3-level nested outer -> hole -> island'
 
 Write-Host ''
 Write-Host "Summary: $script:passed passed, $script:failed failed"
